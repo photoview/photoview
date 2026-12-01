@@ -7,6 +7,7 @@ import {
   MY_FACES_QUERY,
   SET_GROUP_LABEL_MUTATION,
 } from './PeoplePage'
+import userEvent from '@testing-library/user-event'
 import { MockedProvider } from '@apollo/client/testing'
 import { MemoryRouter } from 'react-router'
 import { myFaces_myFaceGroups } from './__generated__/myFaces'
@@ -212,6 +213,47 @@ describe('FaceDetails component', () => {
 
     fireEvent.change(input, { target: { value: 'John Doe' } })
     fireEvent.keyUp(input, { key: 'Enter', code: 'Enter' })
+
+    await waitFor(() => {
+      expect(graphqlMocks[0].newData).toHaveBeenCalled()
+    })
+  })
+
+  test('add label to face group with the submit button', async () => {
+    const graphqlMocks = [
+      {
+        request: {
+          query: SET_GROUP_LABEL_MUTATION,
+          variables: {
+            groupID: '3',
+            label: 'John Doe',
+          },
+        },
+        newData: vi.fn(() => ({
+          data: {
+            setFaceGroupLabel: {
+              __typename: 'FaceGroup',
+              id: '3',
+              label: 'John Doe',
+            },
+          },
+        })),
+      },
+    ]
+    render(
+      <MockedProvider mocks={graphqlMocks} addTypename={false}>
+        <MemoryRouter>
+          <FaceGroup group={faceGroup} />
+        </MemoryRouter>
+      </MockedProvider>
+    )
+
+    await userEvent.click(screen.getByRole('button'))
+    await userEvent.type(screen.getByRole('textbox'), 'John Doe')
+
+    // A real click presses the mouse first, which blurs the field before the
+    // button's click handler runs.
+    await userEvent.click(screen.getByRole('button', { name: 'Submit' }))
 
     await waitFor(() => {
       expect(graphqlMocks[0].newData).toHaveBeenCalled()
