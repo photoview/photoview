@@ -87,6 +87,11 @@ const InfoButton = styled(OverlayButton)`
   top: 28px;
 `
 
+const FullscreenButton = styled(OverlayButton)<{ hasInfo?: boolean }>`
+  right: ${({ hasInfo }) => (hasInfo ? '92px' : '28px')};
+  top: 28px;
+`
+
 const NavigationButton = styled(OverlayButton)<{ align: 'left' | 'right' }>`
   height: 80%;
   width: 20%;
@@ -199,6 +204,24 @@ const PresentNavigationOverlay = ({
         >
           <ExitIcon />
         </ExitButton>
+        {typeof document !== 'undefined' && document.fullscreenEnabled && (
+          <FullscreenButton
+            aria-label="Toggle fullscreen"
+            className={hide ? 'hide' : undefined}
+            hasInfo={Boolean(onInfoClick)}
+            onClick={() => {
+              if (document.fullscreenElement) {
+                document.exitFullscreen?.()
+              } else {
+                document.documentElement.requestFullscreen?.()
+              }
+            }}
+          >
+            <svg viewBox="0 0 24 24" fill="none" strokeWidth="2">
+              <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+            </svg>
+          </FullscreenButton>
+        )}
         {onInfoClick && (
           <InfoButton
             aria-label="Show media info"
