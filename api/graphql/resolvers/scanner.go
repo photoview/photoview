@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/photoview/photoview/api/database/drivers"
+	"github.com/photoview/photoview/api/graphql/auth"
 	"github.com/photoview/photoview/api/graphql/models"
 	"github.com/photoview/photoview/api/scanner/periodic_scanner"
 	"github.com/photoview/photoview/api/scanner/scanner_queue"
@@ -56,6 +57,66 @@ func (r *mutationResolver) ScanUser(ctx context.Context, userID int) (*models.Sc
 		Success:  scanErr == nil,
 		Message:  &startMessage,
 	}, nil
+}
+
+// CancelScanJob is the resolver for the cancelScanJob field.
+func (r *mutationResolver) CancelScanJob(ctx context.Context, albumID int) (bool, error) {
+	db := r.DB(ctx)
+
+	user := auth.UserFromContext(ctx)
+	if user == nil {
+		return false, auth.ErrUnauthorized
+	}
+
+	var album models.Album
+	if err := db.First(&album, albumID).Error; err != nil {
+		return false, fmt.Errorf("get album from database: %w", err)
+	}
+
+	if !user.Admin {
+		ownsAlbum, err := user.OwnsAlbum(db, &album)
+		if err != nil {
+			return false, err
+		}
+		if !ownsAlbum {
+			return false, auth.ErrUnauthorized
+		}
+	}
+
+	return cancelScanJob(albumID), nil
+}
+
+// CancelAllScanJobs is the resolver for the cancelAllScanJobs field.
+func (r *mutationResolver) CancelAllScanJobs(ctx context.Context) (int, error) {
+	db := r.DB(ctx)
+
+	user := auth.UserFromContext(ctx)
+	if user == nil {
+		return 0, auth.ErrUnauthorized
+	}
+
+	if user.Admin {
+		return cancelAllScanJobs(), nil
+	}
+
+	// A non-admin cancels only what they could have started themselves, so
+	// this walks the queue rather than clearing it wholesale.
+	owned, err := ownedAlbumIDs(db, user)
+	if err != nil {
+		return 0, err
+	}
+
+	cancelled := 0
+	for _, item := range getScannerQueueStatus() {
+		if _, ok := owned[item.Album.ID]; !ok {
+			continue
+		}
+		if cancelScanJob(item.Album.ID) {
+			cancelled++
+		}
+	}
+
+	return cancelled, nil
 }
 
 // SetPeriodicScanInterval is the resolver for the setPeriodicScanInterval field.
@@ -112,4 +173,69 @@ func (r *mutationResolver) SetScannerConcurrentWorkers(ctx context.Context, work
 	scanner_queue.ChangeScannerConcurrentWorkers(siteInfo.ConcurrentWorkers)
 
 	return siteInfo.ConcurrentWorkers, nil
+}
+
+// ScannerQueueStatus is the resolver for the scannerQueueStatus field.
+func (r *queryResolver) ScannerQueueStatus(ctx context.Context, queuedLimit int) (*models.ScannerQueueStatus, error) {
+	db := r.DB(ctx)
+
+	user := auth.UserFromContext(ctx)
+	if user == nil {
+		return nil, auth.ErrUnauthorized
+	}
+
+	if queuedLimit < 0 || queuedLimit > maxQueuedLimit {
+		return nil, fmt.Errorf("queuedLimit must be between 0 and %d", maxQueuedLimit)
+	}
+
+	items := getScannerQueueStatus()
+	finished := getFinishedAlbumIDs()
+
+	// A non-admin sees, and counts, only the jobs for albums they own. The
+	// whole set comes from one query: a scan can queue thousands of albums,
+	// and checking each one separately on every poll swamps the database.
+	var owned map[int]struct{}
+	if !user.Admin {
+		var err error
+		if owned, err = ownedAlbumIDs(db, user); err != nil {
+			return nil, err
+		}
+	}
+	visible := func(albumID int) bool {
+		if owned == nil {
+			return true
+		}
+		_, ok := owned[albumID]
+		return ok
+	}
+
+	status := &models.ScannerQueueStatus{Jobs: make([]*models.ScannerQueueItem, 0)}
+	for i := range items {
+		item := items[i]
+		if !visible(item.Album.ID) {
+			continue
+		}
+
+		switch item.Status {
+		case models.ScannerJobStatusRunning:
+			status.RunningCount++
+		case models.ScannerJobStatusQueued:
+			status.QueuedCount++
+			// Each listed job costs its breadcrumb's lookups, so the list
+			// stays short however long the queue is.
+			if status.QueuedCount > queuedLimit {
+				continue
+			}
+		}
+
+		status.Jobs = append(status.Jobs, &item)
+	}
+
+	for _, albumID := range finished {
+		if visible(albumID) {
+			status.FinishedCount++
+		}
+	}
+
+	return status, nil
 }

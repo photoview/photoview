@@ -155,6 +155,17 @@
     },
     "scanner": {
       "description": "Escaneará todos los usuarios para buscar archivos nuevos o actualizados",
+      "queue_status": {
+        "cancel": "",
+        "cancel_all": "",
+        "more_queued_one": "",
+        "more_queued_many": "",
+        "more_queued_other": "",
+        "progress": "",
+        "queued": "",
+        "running": "",
+        "title": ""
+      },
       "scan_all_users": "Escanear todos los usuarios",
       "title": "Escáner"
     },

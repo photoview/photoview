@@ -5,12 +5,71 @@ type ScannerResult {
   message: String
 }
 
+enum ScannerJobStatus {
+  RUNNING
+  QUEUED
+}
+
+"A single album/sub-album currently running or queued in the scanner."
+type ScannerQueueItem {
+  album: Album!
+  status: ScannerJobStatus!
+}
+
+"""
+What the scanner is doing, and how far along the current scan is. A scan
+starts when a job is added to an idle queue and lasts until the queue is empty
+again.
+"""
+type ScannerQueueStatus {
+  """
+  The running jobs, then the queued ones in the order they will run, the
+  queued ones cut off after queuedLimit.
+  """
+  jobs: [ScannerQueueItem!]!
+  "Jobs running right now."
+  runningCount: Int!
+  "Jobs waiting to run, including those beyond queuedLimit."
+  queuedCount: Int!
+  "Jobs of the current scan that have finished. Cancelled jobs are not counted."
+  finishedCount: Int!
+}
+
+extend type Query {
+  """
+  Snapshot of what the scanner is currently running or has queued.
+  Admins see every job; other users only see jobs for albums they own, and
+  only those jobs are counted.
+  """
+  scannerQueueStatus(
+    "How many queued jobs to list; the rest are only counted. At most 100."
+    queuedLimit: Int! = 20
+  ): ScannerQueueStatus! @isAuthorized
+}
+
 extend type Mutation {
   "Scan all users for new media"
   scanAll: ScannerResult! @isAdmin
 
   "Scan a single user for new media"
   scanUser(userId: ID!): ScannerResult! @isAdmin
+
+  """
+  Cancel a specific album's scanner job, whether queued or running. A queued
+  job is removed immediately; a running job stops once it finishes its
+  current file - already-processed files are kept, not rolled back. Caller
+  must be an admin or own the album, the same requirement as starting the
+  scan.
+  """
+  cancelScanJob(albumId: ID!): Boolean! @isAuthorized
+
+  """
+  Cancel every scanner job currently queued or running, following the same
+  per-job semantics as cancelScanJob. Admins cancel the entire queue; other
+  users only cancel jobs for albums they own. Returns the number of jobs
+  cancelled.
+  """
+  cancelAllScanJobs: Int! @isAuthorized
 
   """
   Set how often, in seconds, the server should automatically scan for new media,
