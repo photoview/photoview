@@ -65,10 +65,14 @@ type ScannerQueue struct {
 	idle_chan   chan bool
 	in_progress []ScannerJob
 	up_next     []ScannerJob
-	db          *gorm.DB
-	settings    ScannerQueueSettings
-	close_chan  *chan bool
-	running     bool
+	// finished holds the album IDs of the jobs that ran to completion since
+	// the queue last ran dry, so a progress display can say how far along
+	// the current scan is. addJob clears it when a new scan starts.
+	finished   []int
+	db         *gorm.DB
+	settings   ScannerQueueSettings
+	close_chan *chan bool
+	running    bool
 }
 
 var global_scanner_queue ScannerQueue
@@ -251,6 +255,29 @@ func (queue *ScannerQueue) removeFinishedJob(finished ScannerJob) {
 			break
 		}
 	}
+
+	// A cancelled job stopped part-way and is no longer part of the scan's
+	// total, so it does not count towards its progress either.
+	if finished.ctx.Err() == nil {
+		queue.finished = append(queue.finished, finished.ctx.GetAlbum().ID)
+	}
+}
+
+// hasActiveJobs reports whether any job is queued or running and not
+// cancelled.
+//
+// Queue must be locked prior to calling this function.
+func (queue *ScannerQueue) hasActiveJobs() bool {
+	if len(queue.up_next) > 0 {
+		return true
+	}
+	for _, job := range queue.in_progress {
+		if job.ctx.Err() == nil {
+			return true
+		}
+	}
+
+	return false
 }
 
 // Notifies the queue that the jobs has changed
@@ -306,6 +333,11 @@ func AddUserToQueue(user *models.User) error {
 func (queue *ScannerQueue) addJob(job *ScannerJob) error {
 	if exists, err := queue.jobOnQueue(job); exists || err != nil {
 		return err
+	}
+	// The first job onto an idle queue starts a new scan: what the previous
+	// one finished is not part of this one's progress.
+	if !queue.hasActiveJobs() {
+		queue.finished = nil
 	}
 	queue.up_next = append(queue.up_next, *job)
 	queue.notify()
@@ -364,6 +396,20 @@ func (queue *ScannerQueue) GetQueueStatus() []models.ScannerQueueItem {
 		})
 	}
 	return items
+}
+
+// FinishedAlbumIDs returns the album IDs of the jobs that ran to completion
+// since the queue last ran dry - the part of the current scan already done.
+func (queue *ScannerQueue) FinishedAlbumIDs() []int {
+	queue.mutex.Lock()
+	defer queue.mutex.Unlock()
+
+	return append([]int(nil), queue.finished...)
+}
+
+// FinishedAlbumIDs returns the global scanner queue's finished album IDs.
+func FinishedAlbumIDs() []int {
+	return global_scanner_queue.FinishedAlbumIDs()
 }
 
 // GetQueueStatus returns a snapshot of the global scanner queue's jobs.

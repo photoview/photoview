@@ -196,7 +196,7 @@ type ComplexityRoot struct {
 		MyTimeline                 func(childComplexity int, paginate *models.Pagination, onlyFavorites *bool, fromDate *time.Time) int
 		MyUser                     func(childComplexity int) int
 		MyUserPreferences          func(childComplexity int) int
-		ScannerQueueStatus         func(childComplexity int) int
+		ScannerQueueStatus         func(childComplexity int, queuedLimit int) int
 		Search                     func(childComplexity int, query string, limitMedia *int, limitAlbums *int) int
 		ShareToken                 func(childComplexity int, credentials models.ShareTokenCredentials) int
 		ShareTokenValidatePassword func(childComplexity int, credentials models.ShareTokenCredentials) int
@@ -207,6 +207,13 @@ type ComplexityRoot struct {
 	ScannerQueueItem struct {
 		Album  func(childComplexity int) int
 		Status func(childComplexity int) int
+	}
+
+	ScannerQueueStatus struct {
+		FinishedCount func(childComplexity int) int
+		Jobs          func(childComplexity int) int
+		QueuedCount   func(childComplexity int) int
+		RunningCount  func(childComplexity int) int
 	}
 
 	ScannerResult struct {
@@ -355,7 +362,7 @@ type QueryResolver interface {
 	MediaList(ctx context.Context, ids []int) ([]*models.Media, error)
 	MyMediaGeoJSON(ctx context.Context) (any, error)
 	MapboxToken(ctx context.Context) (*string, error)
-	ScannerQueueStatus(ctx context.Context) ([]*models.ScannerQueueItem, error)
+	ScannerQueueStatus(ctx context.Context, queuedLimit int) (*models.ScannerQueueStatus, error)
 	Search(ctx context.Context, query string, limitMedia *int, limitAlbums *int) (*models.SearchResult, error)
 	ShareToken(ctx context.Context, credentials models.ShareTokenCredentials) (*models.ShareToken, error)
 	ShareTokenValidatePassword(ctx context.Context, credentials models.ShareTokenCredentials) (bool, error)
@@ -1263,7 +1270,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			break
 		}
 
-		return e.ComplexityRoot.Query.ScannerQueueStatus(childComplexity), true
+		args, err := ec.field_Query_scannerQueueStatus_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.ScannerQueueStatus(childComplexity, args["queuedLimit"].(int)), true
 	case "Query.search":
 		if e.ComplexityRoot.Query.Search == nil {
 			break
@@ -1327,6 +1339,31 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.ScannerQueueItem.Status(childComplexity), true
+
+	case "ScannerQueueStatus.finishedCount":
+		if e.ComplexityRoot.ScannerQueueStatus.FinishedCount == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ScannerQueueStatus.FinishedCount(childComplexity), true
+	case "ScannerQueueStatus.jobs":
+		if e.ComplexityRoot.ScannerQueueStatus.Jobs == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ScannerQueueStatus.Jobs(childComplexity), true
+	case "ScannerQueueStatus.queuedCount":
+		if e.ComplexityRoot.ScannerQueueStatus.QueuedCount == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ScannerQueueStatus.QueuedCount(childComplexity), true
+	case "ScannerQueueStatus.runningCount":
+		if e.ComplexityRoot.ScannerQueueStatus.RunningCount == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ScannerQueueStatus.RunningCount(childComplexity), true
 
 	case "ScannerResult.finished":
 		if e.ComplexityRoot.ScannerResult.Finished == nil {
@@ -1934,6 +1971,20 @@ func (ec *executionContext) childFields_ScannerQueueItem(ctx context.Context, fi
 		return ec.fieldContext_ScannerQueueItem_status(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type ScannerQueueItem", field.Name)
+}
+
+func (ec *executionContext) childFields_ScannerQueueStatus(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "jobs":
+		return ec.fieldContext_ScannerQueueStatus_jobs(ctx, field)
+	case "runningCount":
+		return ec.fieldContext_ScannerQueueStatus_runningCount(ctx, field)
+	case "queuedCount":
+		return ec.fieldContext_ScannerQueueStatus_queuedCount(ctx, field)
+	case "finishedCount":
+		return ec.fieldContext_ScannerQueueStatus_finishedCount(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type ScannerQueueStatus", field.Name)
 }
 
 func (ec *executionContext) childFields_ScannerResult(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -2969,6 +3020,20 @@ func (ec *executionContext) field_Query_myTimeline_args(ctx context.Context, raw
 		return nil, err
 	}
 	args["fromDate"] = arg2
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_scannerQueueStatus_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "queuedLimit",
+		func(ctx context.Context, v any) (int, error) {
+			return ec.unmarshalNInt2int(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["queuedLimit"] = arg0
 	return args, nil
 }
 
@@ -6955,14 +7020,15 @@ func (ec *executionContext) _Query_scannerQueueStatus(ctx context.Context, field
 			return ec.fieldContext_Query_scannerQueueStatus(ctx, field)
 		},
 		func(ctx context.Context) (any, error) {
-			return ec.Resolvers.Query().ScannerQueueStatus(ctx)
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().ScannerQueueStatus(ctx, fc.Args["queuedLimit"].(int))
 		},
 		func(ctx context.Context, next graphql.Resolver) graphql.Resolver {
 			directive0 := next
 
 			directive1 := func(ctx context.Context) (any, error) {
 				if ec.Directives.IsAuthorized == nil {
-					var zeroVal []*models.ScannerQueueItem
+					var zeroVal *models.ScannerQueueStatus
 					return zeroVal, errors.New("directive isAuthorized is not implemented")
 				}
 				return ec.Directives.IsAuthorized(ctx, nil, directive0)
@@ -6971,22 +7037,33 @@ func (ec *executionContext) _Query_scannerQueueStatus(ctx context.Context, field
 			next = directive1
 			return next
 		},
-		func(ctx context.Context, selections ast.SelectionSet, v []*models.ScannerQueueItem) graphql.Marshaler {
-			return ec.marshalNScannerQueueItem2ᚕᚖgithubᚗcomᚋphotoviewᚋphotoviewᚋapiᚋgraphqlᚋmodelsᚐScannerQueueItemᚄ(ctx, selections, v)
+		func(ctx context.Context, selections ast.SelectionSet, v *models.ScannerQueueStatus) graphql.Marshaler {
+			return ec.marshalNScannerQueueStatus2ᚖgithubᚗcomᚋphotoviewᚋphotoviewᚋapiᚋgraphqlᚋmodelsᚐScannerQueueStatus(ctx, selections, v)
 		},
 		true,
 		true,
 	)
 }
-func (ec *executionContext) fieldContext_Query_scannerQueueStatus(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+func (ec *executionContext) fieldContext_Query_scannerQueueStatus(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "Query",
 		Field:      field,
 		IsMethod:   true,
 		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.childFields_ScannerQueueItem(ctx, field)
+			return ec.childFields_ScannerQueueStatus(ctx, field)
 		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_scannerQueueStatus_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
 	}
 	return fc, nil
 }
@@ -7488,6 +7565,107 @@ func (ec *executionContext) _ScannerQueueItem_status(ctx context.Context, field 
 }
 func (ec *executionContext) fieldContext_ScannerQueueItem_status(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("ScannerQueueItem", field, false, false, "ScannerJobStatus")
+}
+
+func (ec *executionContext) _ScannerQueueStatus_jobs(ctx context.Context, field graphql.CollectedField, obj *models.ScannerQueueStatus) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ScannerQueueStatus_jobs(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Jobs, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*models.ScannerQueueItem) graphql.Marshaler {
+			return ec.marshalNScannerQueueItem2ᚕᚖgithubᚗcomᚋphotoviewᚋphotoviewᚋapiᚋgraphqlᚋmodelsᚐScannerQueueItemᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ScannerQueueStatus_jobs(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ScannerQueueStatus",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_ScannerQueueItem(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ScannerQueueStatus_runningCount(ctx context.Context, field graphql.CollectedField, obj *models.ScannerQueueStatus) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ScannerQueueStatus_runningCount(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.RunningCount, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ScannerQueueStatus_runningCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ScannerQueueStatus", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ScannerQueueStatus_queuedCount(ctx context.Context, field graphql.CollectedField, obj *models.ScannerQueueStatus) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ScannerQueueStatus_queuedCount(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.QueuedCount, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ScannerQueueStatus_queuedCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ScannerQueueStatus", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ScannerQueueStatus_finishedCount(ctx context.Context, field graphql.CollectedField, obj *models.ScannerQueueStatus) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ScannerQueueStatus_finishedCount(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.FinishedCount, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ScannerQueueStatus_finishedCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ScannerQueueStatus", field, false, false, "Int")
 }
 
 func (ec *executionContext) _ScannerResult_finished(ctx context.Context, field graphql.CollectedField, obj *models.ScannerResult) (ret graphql.Marshaler) {
@@ -10923,6 +11101,54 @@ func (ec *executionContext) _ScannerQueueItem(ctx context.Context, sel ast.Selec
 	return out
 }
 
+var scannerQueueStatusImplementors = []string{"ScannerQueueStatus"}
+
+func (ec *executionContext) _ScannerQueueStatus(ctx context.Context, sel ast.SelectionSet, obj *models.ScannerQueueStatus) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, scannerQueueStatusImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ScannerQueueStatus")
+		case "jobs":
+			out.Values[i] = ec._ScannerQueueStatus_jobs(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "runningCount":
+			out.Values[i] = ec._ScannerQueueStatus_runningCount(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "queuedCount":
+			out.Values[i] = ec._ScannerQueueStatus_queuedCount(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "finishedCount":
+			out.Values[i] = ec._ScannerQueueStatus_finishedCount(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
 var scannerResultImplementors = []string{"ScannerResult"}
 
 func (ec *executionContext) _ScannerResult(ctx context.Context, sel ast.SelectionSet, obj *models.ScannerResult) graphql.Marshaler {
@@ -12056,6 +12282,14 @@ func (ec *executionContext) marshalNScannerQueueItem2ᚖgithubᚗcomᚋphotoview
 		return graphql.Null
 	}
 	return ec._ScannerQueueItem(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNScannerQueueStatus2ᚖgithubᚗcomᚋphotoviewᚋphotoviewᚋapiᚋgraphqlᚋmodelsᚐScannerQueueStatus(ctx context.Context, sel ast.SelectionSet, v *models.ScannerQueueStatus) graphql.Marshaler {
+	if v == nil {
+		graphql.AddInvalidNullError(ctx, "ScannerQueueStatus!")
+		return graphql.Null
+	}
+	return ec._ScannerQueueStatus(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNScannerResult2ᚖgithubᚗcomᚋphotoviewᚋphotoviewᚋapiᚋgraphqlᚋmodelsᚐScannerResult(ctx context.Context, sel ast.SelectionSet, v *models.ScannerResult) graphql.Marshaler {

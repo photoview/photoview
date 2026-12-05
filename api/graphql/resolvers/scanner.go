@@ -101,13 +101,14 @@ func (r *mutationResolver) CancelAllScanJobs(ctx context.Context) (int, error) {
 
 	// A non-admin cancels only what they could have started themselves, so
 	// this walks the queue rather than clearing it wholesale.
+	owned, err := ownedAlbumIDs(db, user)
+	if err != nil {
+		return 0, err
+	}
+
 	cancelled := 0
 	for _, item := range getScannerQueueStatus() {
-		ownsAlbum, err := user.OwnsAlbum(db, item.Album)
-		if err != nil {
-			return cancelled, err
-		}
-		if !ownsAlbum {
+		if _, ok := owned[item.Album.ID]; !ok {
 			continue
 		}
 		if cancelScanJob(item.Album.ID) {
@@ -175,7 +176,7 @@ func (r *mutationResolver) SetScannerConcurrentWorkers(ctx context.Context, work
 }
 
 // ScannerQueueStatus is the resolver for the scannerQueueStatus field.
-func (r *queryResolver) ScannerQueueStatus(ctx context.Context) ([]*models.ScannerQueueItem, error) {
+func (r *queryResolver) ScannerQueueStatus(ctx context.Context, queuedLimit int) (*models.ScannerQueueStatus, error) {
 	db := r.DB(ctx)
 
 	user := auth.UserFromContext(ctx)
@@ -183,24 +184,58 @@ func (r *queryResolver) ScannerQueueStatus(ctx context.Context) ([]*models.Scann
 		return nil, auth.ErrUnauthorized
 	}
 
-	items := getScannerQueueStatus()
+	if queuedLimit < 0 || queuedLimit > maxQueuedLimit {
+		return nil, fmt.Errorf("queuedLimit must be between 0 and %d", maxQueuedLimit)
+	}
 
-	visible := make([]*models.ScannerQueueItem, 0, len(items))
+	items := getScannerQueueStatus()
+	finished := getFinishedAlbumIDs()
+
+	// A non-admin sees, and counts, only the jobs for albums they own. The
+	// whole set comes from one query: a scan can queue thousands of albums,
+	// and checking each one separately on every poll swamps the database.
+	var owned map[int]struct{}
+	if !user.Admin {
+		var err error
+		if owned, err = ownedAlbumIDs(db, user); err != nil {
+			return nil, err
+		}
+	}
+	visible := func(albumID int) bool {
+		if owned == nil {
+			return true
+		}
+		_, ok := owned[albumID]
+		return ok
+	}
+
+	status := &models.ScannerQueueStatus{Jobs: make([]*models.ScannerQueueItem, 0)}
 	for i := range items {
 		item := items[i]
+		if !visible(item.Album.ID) {
+			continue
+		}
 
-		if !user.Admin {
-			ownsAlbum, err := user.OwnsAlbum(db, item.Album)
-			if err != nil {
-				return nil, err
-			}
-			if !ownsAlbum {
+		switch item.Status {
+		case models.ScannerJobStatusRunning:
+			status.RunningCount++
+		case models.ScannerJobStatusQueued:
+			status.QueuedCount++
+			// Each listed job costs its breadcrumb's lookups, so the list
+			// stays short however long the queue is.
+			if status.QueuedCount > queuedLimit {
 				continue
 			}
 		}
 
-		visible = append(visible, &item)
+		status.Jobs = append(status.Jobs, &item)
 	}
 
-	return visible, nil
+	for _, albumID := range finished {
+		if visible(albumID) {
+			status.FinishedCount++
+		}
+	}
+
+	return status, nil
 }

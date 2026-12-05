@@ -76,6 +76,21 @@ type ScannerQueueItem struct {
 	Status ScannerJobStatus `json:"status"`
 }
 
+// What the scanner is doing, and how far along the current scan is. A scan
+// starts when a job is added to an idle queue and lasts until the queue is empty
+// again.
+type ScannerQueueStatus struct {
+	// The running jobs, then the queued ones in the order they will run, the
+	// queued ones cut off after queuedLimit.
+	Jobs []*ScannerQueueItem `json:"jobs"`
+	// Jobs running right now.
+	RunningCount int `json:"runningCount"`
+	// Jobs waiting to run, including those beyond queuedLimit.
+	QueuedCount int `json:"queuedCount"`
+	// Jobs of the current scan that have finished. Cancelled jobs are not counted.
+	FinishedCount int `json:"finishedCount"`
+}
+
 type ScannerResult struct {
 	Finished bool     `json:"finished"`
 	Success  bool     `json:"success"`

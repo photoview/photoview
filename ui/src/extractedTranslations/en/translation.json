@@ -158,6 +158,9 @@
       "queue_status": {
         "cancel": "Cancel",
         "cancel_all": "Cancel all",
+        "more_queued_one": "and {{formatted}} more album queued",
+        "more_queued_other": "and {{formatted}} more albums queued",
+        "progress": "{{finished}} of {{total}} albums scanned ({{percent}} %)",
         "queued": "Queued",
         "running": "Running",
         "title": "Scan queue"

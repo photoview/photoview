@@ -2,6 +2,7 @@ package resolvers
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/photoview/photoview/api/graphql/auth"
@@ -15,8 +16,16 @@ func TestScannerQueueVisibilityAndCancel(t *testing.T) {
 
 	ownedAlbum := models.Album{Title: "owned", Path: "/photos/owned"}
 	assert.NoError(t, db.Save(&ownedAlbum).Error)
+	// Owned through its parent only, the way OwnsAlbum allows.
+	ownedChild := models.Album{Title: "owned child", Path: "/photos/owned/child", ParentAlbumID: &ownedAlbum.ID}
+	assert.NoError(t, db.Save(&ownedChild).Error)
 	foreignAlbum := models.Album{Title: "foreign", Path: "/photos/foreign"}
 	assert.NoError(t, db.Save(&foreignAlbum).Error)
+	foreignQueued := make([]models.Album, 3)
+	for i := range foreignQueued {
+		foreignQueued[i] = models.Album{Title: "foreign queued", Path: fmt.Sprintf("/photos/foreign/%d", i)}
+		assert.NoError(t, db.Save(&foreignQueued[i]).Error)
+	}
 
 	owner, err := models.RegisterUser(db, "queue_owner", nil, false)
 	assert.NoError(t, err)
@@ -27,12 +36,23 @@ func TestScannerQueueVisibilityAndCancel(t *testing.T) {
 
 	origStatus := getScannerQueueStatus
 	getScannerQueueStatus = func() []models.ScannerQueueItem {
-		return []models.ScannerQueueItem{
+		items := []models.ScannerQueueItem{
 			{Album: &ownedAlbum, Status: models.ScannerJobStatusRunning},
 			{Album: &foreignAlbum, Status: models.ScannerJobStatusQueued},
+			{Album: &ownedChild, Status: models.ScannerJobStatusQueued},
 		}
+		for i := range foreignQueued {
+			items = append(items, models.ScannerQueueItem{Album: &foreignQueued[i], Status: models.ScannerJobStatusQueued})
+		}
+		return items
 	}
 	t.Cleanup(func() { getScannerQueueStatus = origStatus })
+
+	origFinished := getFinishedAlbumIDs
+	getFinishedAlbumIDs = func() []int {
+		return []int{ownedChild.ID, foreignAlbum.ID, foreignQueued[0].ID}
+	}
+	t.Cleanup(func() { getFinishedAlbumIDs = origFinished })
 
 	cancelled := make([]int, 0)
 	origCancel := cancelScanJob
@@ -53,19 +73,61 @@ func TestScannerQueueVisibilityAndCancel(t *testing.T) {
 	q := &queryResolver{Resolver: &Resolver{database: db}}
 	m := &mutationResolver{Resolver: &Resolver{database: db}}
 
-	t.Run("a user only sees jobs for albums they own", func(t *testing.T) {
-		items, err := q.ScannerQueueStatus(auth.AddUserToContext(context.Background(), owner))
-		assert.NoError(t, err)
-		if assert.Len(t, items, 1) {
-			assert.Equal(t, ownedAlbum.ID, items[0].Album.ID)
-			assert.Equal(t, models.ScannerJobStatusRunning, items[0].Status)
+	albumIDs := func(status *models.ScannerQueueStatus) []int {
+		ids := make([]int, 0, len(status.Jobs))
+		for _, job := range status.Jobs {
+			ids = append(ids, job.Album.ID)
 		}
+		return ids
+	}
+
+	t.Run("a user only sees, and counts, jobs for albums they own", func(t *testing.T) {
+		status, err := q.ScannerQueueStatus(auth.AddUserToContext(context.Background(), owner), 20)
+		assert.NoError(t, err)
+		assert.Equal(t, []int{ownedAlbum.ID, ownedChild.ID}, albumIDs(status))
+		assert.Equal(t, models.ScannerJobStatusRunning, status.Jobs[0].Status)
+		assert.Equal(t, 1, status.RunningCount)
+		assert.Equal(t, 1, status.QueuedCount)
+		assert.Equal(t, 1, status.FinishedCount)
+	})
+
+	t.Run("a user who owns nothing sees nothing", func(t *testing.T) {
+		stranger, err := models.RegisterUser(db, "queue_stranger", nil, false)
+		assert.NoError(t, err)
+
+		status, err := q.ScannerQueueStatus(auth.AddUserToContext(context.Background(), stranger), 20)
+		assert.NoError(t, err)
+		assert.Empty(t, status.Jobs)
+		assert.Zero(t, status.RunningCount+status.QueuedCount+status.FinishedCount)
 	})
 
 	t.Run("an admin sees every job", func(t *testing.T) {
-		items, err := q.ScannerQueueStatus(auth.AddUserToContext(context.Background(), admin))
+		status, err := q.ScannerQueueStatus(auth.AddUserToContext(context.Background(), admin), 20)
 		assert.NoError(t, err)
-		assert.Len(t, items, 2)
+		assert.Len(t, status.Jobs, 6)
+		assert.Equal(t, 1, status.RunningCount)
+		assert.Equal(t, 5, status.QueuedCount)
+		assert.Equal(t, 3, status.FinishedCount)
+	})
+
+	t.Run("queued jobs past the limit are counted but not listed", func(t *testing.T) {
+		status, err := q.ScannerQueueStatus(auth.AddUserToContext(context.Background(), admin), 2)
+		assert.NoError(t, err)
+		assert.Equal(t, []int{ownedAlbum.ID, foreignAlbum.ID, ownedChild.ID}, albumIDs(status),
+			"running jobs are always listed, then the first queued ones")
+		assert.Equal(t, 5, status.QueuedCount)
+
+		status, err = q.ScannerQueueStatus(auth.AddUserToContext(context.Background(), admin), 0)
+		assert.NoError(t, err)
+		assert.Equal(t, []int{ownedAlbum.ID}, albumIDs(status))
+		assert.Equal(t, 5, status.QueuedCount)
+	})
+
+	t.Run("a limit out of range is refused", func(t *testing.T) {
+		for _, limit := range []int{-1, maxQueuedLimit + 1} {
+			_, err := q.ScannerQueueStatus(auth.AddUserToContext(context.Background(), admin), limit)
+			assert.Error(t, err, "limit %d", limit)
+		}
 	})
 
 	t.Run("cancelling someone else's job is refused", func(t *testing.T) {
@@ -81,8 +143,8 @@ func TestScannerQueueVisibilityAndCancel(t *testing.T) {
 
 		count, err := m.CancelAllScanJobs(auth.AddUserToContext(context.Background(), owner))
 		assert.NoError(t, err)
-		assert.Equal(t, 1, count)
-		assert.Equal(t, []int{ownedAlbum.ID}, cancelled)
+		assert.Equal(t, 2, count)
+		assert.Equal(t, []int{ownedAlbum.ID, ownedChild.ID}, cancelled)
 		assert.Zero(t, allCancelled, "a non-admin must not clear the whole queue")
 	})
 

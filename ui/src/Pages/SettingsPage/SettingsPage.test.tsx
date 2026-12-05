@@ -29,18 +29,24 @@ const clientFor = (isAdmin: boolean) =>
       if (operation.operationName === 'scannerQueueStatusQuery') {
         return Observable.of({
           data: {
-            scannerQueueStatus: [
-              {
-                __typename: 'ScannerQueueItem',
-                status: ScannerJobStatus.RUNNING,
-                album: {
-                  __typename: 'Album',
-                  id: '7',
-                  title: 'Holiday',
-                  path: [],
+            scannerQueueStatus: {
+              __typename: 'ScannerQueueStatus',
+              jobs: [
+                {
+                  __typename: 'ScannerQueueItem',
+                  status: ScannerJobStatus.RUNNING,
+                  album: {
+                    __typename: 'Album',
+                    id: '7',
+                    title: 'Holiday',
+                    path: [],
+                  },
                 },
-              },
-            ],
+              ],
+              runningCount: 1,
+              queuedCount: 0,
+              finishedCount: 0,
+            },
           },
         })
       }

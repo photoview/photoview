@@ -137,6 +137,39 @@ func TestScannerQueueGetQueueStatus(t *testing.T) {
 	}
 }
 
+func TestScannerQueueFinishedAlbumIDs(t *testing.T) {
+	cancelledJob := makeScannerJob(7)
+	doneJob := makeScannerJob(8)
+
+	queue := ScannerQueue{
+		idle_chan:   make(chan bool, 1),
+		in_progress: []ScannerJob{cancelledJob, doneJob},
+		up_next:     []ScannerJob{makeScannerJob(9)},
+	}
+
+	cancelledJob.cancel()
+	queue.removeFinishedJob(cancelledJob)
+	queue.removeFinishedJob(doneJob)
+	if got := queue.FinishedAlbumIDs(); len(got) != 1 || got[0] != 8 {
+		t.Fatalf("Expected only the job that ran to completion to count, got %v", got)
+	}
+
+	// Still the same scan while a job is waiting: adding to it keeps the count.
+	job := makeScannerJob(10)
+	queue.addJob(&job)
+	if got := queue.FinishedAlbumIDs(); len(got) != 1 {
+		t.Fatalf("Expected a job added mid-scan to keep the progress, got %v", got)
+	}
+
+	// Once the queue has run dry, the next job starts a new scan.
+	queue.up_next = nil
+	next := makeScannerJob(11)
+	queue.addJob(&next)
+	if got := queue.FinishedAlbumIDs(); len(got) != 0 {
+		t.Fatalf("Expected a new scan to start from zero, got %v", got)
+	}
+}
+
 func TestScannerQueueCancelJob(t *testing.T) {
 	t.Run("cancelling a queued job removes it and cancels its context", func(t *testing.T) {
 		queuedJob := makeScannerJob(20)

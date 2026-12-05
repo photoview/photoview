@@ -158,6 +158,10 @@
       "queue_status": {
         "cancel": "",
         "cancel_all": "",
+        "more_queued_one": "",
+        "more_queued_many": "",
+        "more_queued_other": "",
+        "progress": "",
         "queued": "",
         "running": "",
         "title": ""
