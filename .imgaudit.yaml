@@ -1,0 +1,6 @@
+# Advisory container image audit. Findings are reported in CI but do not fail builds.
+fail-on: none
+
+ignore-images:
+  # Images published by this project.
+  - photoview/photoview*
