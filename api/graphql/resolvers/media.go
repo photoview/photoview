@@ -87,6 +87,26 @@ func (r *mediaResolver) Type(ctx context.Context, obj *models.Media) (models.Med
 
 // Shares is the resolver for the shares field.
 func (r *mediaResolver) Shares(ctx context.Context, obj *models.Media) ([]*models.ShareToken, error) {
+	user := auth.UserFromContext(ctx)
+	if user == nil {
+		return []*models.ShareToken{}, nil
+	}
+	if !user.Admin {
+		var count int64
+		err := r.DB(ctx).
+			Model(&models.Album{}).
+			Where("albums.id = ?", obj.AlbumID).
+			Where("EXISTS (SELECT * FROM user_albums WHERE user_albums.album_id = albums.id AND user_albums.user_id = ?)",
+				user.ID).
+			Count(&count).Error
+		if err != nil {
+			return nil, fmt.Errorf("validate media owner (%s): %w", obj.Path, err)
+		}
+		if count == 0 {
+			return []*models.ShareToken{}, nil
+		}
+	}
+
 	var shareTokens []*models.ShareToken
 	if err := r.DB(ctx).Where("media_id = ?", obj.ID).Find(&shareTokens).Error; err != nil {
 		return nil, fmt.Errorf("get shares for media (%s): %w", obj.Path, err)
