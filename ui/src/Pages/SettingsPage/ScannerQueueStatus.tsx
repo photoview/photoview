@@ -37,7 +37,7 @@ export const SCANNER_QUEUE_STATUS_QUERY = gql`
   }
 `
 
-const CANCEL_SCAN_JOB_MUTATION = gql`
+export const CANCEL_SCAN_JOB_MUTATION = gql`
   mutation cancelScanJobMutation($albumId: ID!) {
     cancelScanJob(albumId: $albumId)
   }
@@ -71,22 +71,35 @@ type QueueRowProps = {
   item: scannerQueueStatusQuery_scannerQueueStatus_jobs
   statusLabel: string
   statusClassName: string
+  onCancelled: () => void
 }
 
-const QueueRow = ({ item, statusLabel, statusClassName }: QueueRowProps) => {
+const QueueRow = ({
+  item,
+  statusLabel,
+  statusClassName,
+  onCancelled,
+}: QueueRowProps) => {
   const { t } = useTranslation()
   const [cancelScanJob, { loading }] = useMutation<
     cancelScanJobMutation,
     cancelScanJobMutationVariables
   >(CANCEL_SCAN_JOB_MUTATION, {
+    // Called without the mutation's result, which refetch would take as
+    // query variables.
+    onCompleted: () => onCancelled(),
     // The global Apollo error link already shows a toast; this only
     // consumes the rejected promise so it isn't left unhandled.
     onError: () => undefined,
   })
 
+  const breadcrumb = albumBreadcrumb(item)
+
   return (
     <li className="flex justify-between items-center gap-4 py-1 border-b border-gray-100 dark:border-dark-border2">
-      <span className="truncate">{albumBreadcrumb(item)}</span>
+      <span className="truncate" title={breadcrumb}>
+        {breadcrumb}
+      </span>
       <span className="flex items-center gap-2 shrink-0">
         <span className={statusClassName}>{statusLabel}</span>
         <button
@@ -144,7 +157,7 @@ export const ScannerQueueStatus = () => {
       <div className="mt-2 text-sm">
         {t(
           'settings.scanner.queue_status.progress',
-          '{{finished}} of {{total}} albums scanned ({{percent}} %)',
+          '{{finished}} of {{total}} albums processed ({{percent}} %)',
           {
             finished: formatNumber(status.finishedCount),
             total: formatNumber(total),
@@ -171,6 +184,7 @@ export const ScannerQueueStatus = () => {
             item={item}
             statusLabel={t('settings.scanner.queue_status.running', 'Running')}
             statusClassName="text-green-600"
+            onCancelled={refetch}
           />
         ))}
         {queued.map(item => (
@@ -179,6 +193,7 @@ export const ScannerQueueStatus = () => {
             item={item}
             statusLabel={t('settings.scanner.queue_status.queued', 'Queued')}
             statusClassName="text-gray-400"
+            onCancelled={refetch}
           />
         ))}
       </ul>

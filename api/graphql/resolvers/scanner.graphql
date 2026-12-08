@@ -31,7 +31,10 @@ type ScannerQueueStatus {
   runningCount: Int!
   "Jobs waiting to run, including those beyond queuedLimit."
   queuedCount: Int!
-  "Jobs of the current scan that have finished. Cancelled jobs are not counted."
+  """
+  Jobs of the current scan that are done, including those that failed.
+  Cancelled jobs are not counted.
+  """
   finishedCount: Int!
 }
 

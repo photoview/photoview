@@ -5,6 +5,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"log"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -67,8 +68,13 @@ type ScannerQueue struct {
 	up_next     []ScannerJob
 	// finished holds the album IDs of the jobs that ran to completion since
 	// the queue last ran dry, so a progress display can say how far along
-	// the current scan is. addJob clears it when a new scan starts.
-	finished   []int
+	// the current scan is. A job that failed counts too: it is done, and its
+	// error is reported separately. addJob clears it when a new scan starts.
+	finished []int
+	// cancelled counts the jobs cancelled during the current scan, so its end
+	// is not announced as if everything had been scanned. addJob resets it
+	// together with finished.
+	cancelled  int
 	db         *gorm.DB
 	settings   ScannerQueueSettings
 	close_chan *chan bool
@@ -185,6 +191,20 @@ func (queue *ScannerQueue) nextRunnableJob() int {
 	return -1
 }
 
+// takeQueuedJob removes the job at index from up_next and returns it, keeping
+// the order of the others. It closes the gap from the front: the jobs skipped by
+// nextRunnableJob are few, while the rest of the queue can be thousands long.
+//
+// Queue must be locked prior to calling this function.
+func (queue *ScannerQueue) takeQueuedJob(index int) ScannerJob {
+	job := queue.up_next[index]
+	copy(queue.up_next[1:index+1], queue.up_next[:index])
+	queue.up_next[0] = ScannerJob{}
+	queue.up_next = queue.up_next[1:]
+
+	return job
+}
+
 func (queue *ScannerQueue) processQueue(notifyThrottle *utils.Throttle) {
 	log.Println("Queue waiting for lock")
 	queue.mutex.Lock()
@@ -198,8 +218,7 @@ func (queue *ScannerQueue) processQueue(notifyThrottle *utils.Throttle) {
 		}
 
 		log.Println("Queue starting job")
-		nextJob := queue.up_next[next]
-		queue.up_next = append(queue.up_next[:next], queue.up_next[next+1:]...)
+		nextJob := queue.takeQueuedJob(next)
 		queue.in_progress = append(queue.in_progress, nextJob)
 		jobNum := len(queue.in_progress)
 
@@ -214,19 +233,14 @@ func (queue *ScannerQueue) processQueue(notifyThrottle *utils.Throttle) {
 		}()
 	}
 
-	inProgressLength := len(global_scanner_queue.in_progress)
-	upNextLength := len(global_scanner_queue.up_next)
+	inProgressLength := len(queue.in_progress)
+	upNextLength := len(queue.up_next)
+	doneNotification := queue.doneNotification()
 
 	queue.mutex.Unlock()
 
 	if inProgressLength+upNextLength == 0 {
-		notification.BroadcastNotification(&models.Notification{
-			Key:      globalScannerProgress,
-			Type:     models.NotificationTypeMessage,
-			Header:   "Scanner complete",
-			Content:  "All jobs have been scanned",
-			Positive: true,
-		})
+		notification.BroadcastNotification(doneNotification)
 	} else {
 		notifyThrottle.Trigger(func() {
 			notification.BroadcastNotification(&models.Notification{
@@ -236,6 +250,29 @@ func (queue *ScannerQueue) processQueue(notifyThrottle *utils.Throttle) {
 				Content: fmt.Sprintf("%d jobs in progress\n%d jobs waiting", inProgressLength, upNextLength),
 			})
 		})
+	}
+}
+
+// doneNotification returns the message that announces the end of the current
+// scan: a success, unless jobs were cancelled and so not everything was scanned.
+//
+// Queue must be locked prior to calling this function.
+func (queue *ScannerQueue) doneNotification() *models.Notification {
+	if queue.cancelled > 0 {
+		return &models.Notification{
+			Key:     globalScannerProgress,
+			Type:    models.NotificationTypeMessage,
+			Header:  "Scanner stopped",
+			Content: fmt.Sprintf("%d jobs finished\n%d jobs cancelled", len(queue.finished), queue.cancelled),
+		}
+	}
+
+	return &models.Notification{
+		Key:      globalScannerProgress,
+		Type:     models.NotificationTypeMessage,
+		Header:   "Scanner complete",
+		Content:  "All jobs have been scanned",
+		Positive: true,
 	}
 }
 
@@ -335,9 +372,10 @@ func (queue *ScannerQueue) addJob(job *ScannerJob) error {
 		return err
 	}
 	// The first job onto an idle queue starts a new scan: what the previous
-	// one finished is not part of this one's progress.
+	// one finished or cancelled is not part of this one's progress.
 	if !queue.hasActiveJobs() {
 		queue.finished = nil
+		queue.cancelled = 0
 	}
 	queue.up_next = append(queue.up_next, *job)
 	queue.notify()
@@ -366,14 +404,15 @@ func (queue *ScannerQueue) jobOnQueue(job *ScannerJob) (bool, error) {
 	return false, nil
 }
 
-// GetQueueStatus returns a snapshot of the jobs currently running or waiting
-// on this queue, one entry per album/sub-album - so the UI can show what is
-// still left to scan instead of waiting on the generic progress broadcasts.
-func (queue *ScannerQueue) GetQueueStatus() []models.ScannerQueueItem {
+// GetQueueStatus returns the jobs currently running or waiting on this queue,
+// one entry per album/sub-album, and the album IDs of the jobs of the current
+// scan that are already done. Both come from one snapshot: read separately, a
+// job finishing in between would be counted as running and as finished.
+func (queue *ScannerQueue) GetQueueStatus() (items []models.ScannerQueueItem, finished []int) {
 	queue.mutex.Lock()
 	defer queue.mutex.Unlock()
 
-	items := make([]models.ScannerQueueItem, 0, len(queue.in_progress)+len(queue.up_next))
+	items = make([]models.ScannerQueueItem, 0, len(queue.in_progress)+len(queue.up_next))
 	for _, job := range queue.in_progress {
 		// A cancelled job sits here until it finishes its current file, and a
 		// restart for the same album may already be running beside it.
@@ -395,61 +434,56 @@ func (queue *ScannerQueue) GetQueueStatus() []models.ScannerQueueItem {
 			Status: models.ScannerJobStatusQueued,
 		})
 	}
-	return items
-}
-
-// FinishedAlbumIDs returns the album IDs of the jobs that ran to completion
-// since the queue last ran dry - the part of the current scan already done.
-func (queue *ScannerQueue) FinishedAlbumIDs() []int {
-	queue.mutex.Lock()
-	defer queue.mutex.Unlock()
-
-	return append([]int(nil), queue.finished...)
-}
-
-// FinishedAlbumIDs returns the global scanner queue's finished album IDs.
-func FinishedAlbumIDs() []int {
-	return global_scanner_queue.FinishedAlbumIDs()
+	return items, slices.Clone(queue.finished)
 }
 
 // GetQueueStatus returns a snapshot of the global scanner queue's jobs.
-func GetQueueStatus() []models.ScannerQueueItem {
+func GetQueueStatus() (items []models.ScannerQueueItem, finished []int) {
 	return global_scanner_queue.GetQueueStatus()
 }
 
-// CancelJob cancels a specific album's scanner job, whether queued or
-// currently running. A queued job is removed immediately; a running job is
+// cancelJobs cancels every job, queued or running, whose album ID matches, in
+// one pass over the queue. A queued job is removed immediately; a running job is
 // signalled to stop and finishes processing its current file before exiting,
 // rather than being interrupted mid-file - it removes itself from in_progress
-// on that natural exit, same as any other completed job. Returns false if no
-// matching job was found.
-func (queue *ScannerQueue) CancelJob(albumID int) bool {
+// on that natural exit, same as any other completed job. Returns the number of
+// jobs cancelled.
+func (queue *ScannerQueue) cancelJobs(matches func(albumID int) bool) int {
 	queue.mutex.Lock()
 	defer queue.mutex.Unlock()
 
-	for i, job := range queue.up_next {
-		if job.ctx.GetAlbum().ID == albumID {
-			job.cancel()
-			queue.up_next = append(queue.up_next[:i], queue.up_next[i+1:]...)
-			return true
+	cancelled := 0
+
+	queue.up_next = slices.DeleteFunc(queue.up_next, func(job ScannerJob) bool {
+		if !matches(job.ctx.GetAlbum().ID) {
+			return false
 		}
-	}
+		job.cancel()
+		cancelled++
+
+		return true
+	})
 
 	for _, job := range queue.in_progress {
-		// An already-cancelled job lingers here until it exits on its own,
-		// and jobOnQueue lets a restart for the same album start meanwhile -
-		// so cancelling the first match could hit the dead one and leave the
-		// restart running.
-		if job.ctx.Err() != nil {
+		// An already-cancelled job lingers here until it exits on its own, and
+		// was counted when it was cancelled.
+		if job.ctx.Err() != nil || !matches(job.ctx.GetAlbum().ID) {
 			continue
 		}
-		if job.ctx.GetAlbum().ID == albumID {
-			job.cancel()
-			return true
-		}
+		job.cancel()
+		cancelled++
 	}
 
-	return false
+	queue.cancelled += cancelled
+
+	return cancelled
+}
+
+// CancelJob cancels a specific album's scanner job, whether queued or
+// currently running (see cancelJobs). Returns false if no matching job was
+// found.
+func (queue *ScannerQueue) CancelJob(albumID int) bool {
+	return queue.cancelJobs(func(id int) bool { return id == albumID }) > 0
 }
 
 // CancelJob cancels a specific album's job on the global scanner queue.
@@ -457,30 +491,25 @@ func CancelJob(albumID int) bool {
 	return global_scanner_queue.CancelJob(albumID)
 }
 
+// CancelJobs cancels the jobs of all the given albums, following the same
+// semantics as CancelJob. Returns the number of jobs cancelled.
+func (queue *ScannerQueue) CancelJobs(albumIDs map[int]struct{}) int {
+	return queue.cancelJobs(func(id int) bool {
+		_, ok := albumIDs[id]
+		return ok
+	})
+}
+
+// CancelJobs cancels the given albums' jobs on the global scanner queue.
+func CancelJobs(albumIDs map[int]struct{}) int {
+	return global_scanner_queue.CancelJobs(albumIDs)
+}
+
 // CancelAllJobs cancels every job currently on the queue, whether queued or
 // running, following the same semantics as CancelJob. Returns the number of
 // jobs cancelled.
 func (queue *ScannerQueue) CancelAllJobs() int {
-	queue.mutex.Lock()
-	defer queue.mutex.Unlock()
-
-	cancelled := 0
-
-	for _, job := range queue.up_next {
-		job.cancel()
-		cancelled++
-	}
-	queue.up_next = queue.up_next[:0]
-
-	for _, job := range queue.in_progress {
-		if job.ctx.Err() != nil {
-			continue
-		}
-		job.cancel()
-		cancelled++
-	}
-
-	return cancelled
+	return queue.cancelJobs(func(int) bool { return true })
 }
 
 // CancelAllJobs cancels every job on the global scanner queue.

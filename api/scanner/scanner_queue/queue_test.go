@@ -3,6 +3,7 @@ package scanner_queue
 import (
 	"context"
 	"flag"
+	"slices"
 	"testing"
 
 	"github.com/photoview/photoview/api/graphql/models"
@@ -122,7 +123,7 @@ func TestScannerQueueGetQueueStatus(t *testing.T) {
 		db:          nil,
 	}
 
-	items := mockScannerQueue.GetQueueStatus()
+	items, _ := mockScannerQueue.GetQueueStatus()
 	if len(items) != 3 {
 		t.Fatalf("Expected 3 queue items, got %d", len(items))
 	}
@@ -137,7 +138,7 @@ func TestScannerQueueGetQueueStatus(t *testing.T) {
 	}
 }
 
-func TestScannerQueueFinishedAlbumIDs(t *testing.T) {
+func TestScannerQueueFinishedJobs(t *testing.T) {
 	cancelledJob := makeScannerJob(7)
 	doneJob := makeScannerJob(8)
 
@@ -150,14 +151,14 @@ func TestScannerQueueFinishedAlbumIDs(t *testing.T) {
 	cancelledJob.cancel()
 	queue.removeFinishedJob(cancelledJob)
 	queue.removeFinishedJob(doneJob)
-	if got := queue.FinishedAlbumIDs(); len(got) != 1 || got[0] != 8 {
+	if _, got := queue.GetQueueStatus(); len(got) != 1 || got[0] != 8 {
 		t.Fatalf("Expected only the job that ran to completion to count, got %v", got)
 	}
 
 	// Still the same scan while a job is waiting: adding to it keeps the count.
 	job := makeScannerJob(10)
 	queue.addJob(&job)
-	if got := queue.FinishedAlbumIDs(); len(got) != 1 {
+	if _, got := queue.GetQueueStatus(); len(got) != 1 {
 		t.Fatalf("Expected a job added mid-scan to keep the progress, got %v", got)
 	}
 
@@ -165,7 +166,7 @@ func TestScannerQueueFinishedAlbumIDs(t *testing.T) {
 	queue.up_next = nil
 	next := makeScannerJob(11)
 	queue.addJob(&next)
-	if got := queue.FinishedAlbumIDs(); len(got) != 0 {
+	if _, got := queue.GetQueueStatus(); len(got) != 0 {
 		t.Fatalf("Expected a new scan to start from zero, got %v", got)
 	}
 }
@@ -289,6 +290,56 @@ func TestScannerQueueCancelAllJobs(t *testing.T) {
 	})
 }
 
+func TestScannerQueueCancelJobs(t *testing.T) {
+	ownRunning, foreignRunning := makeScannerJob(1), makeScannerJob(2)
+	ownQueued, foreignQueued := makeScannerJob(3), makeScannerJob(4)
+
+	queue := ScannerQueue{
+		idle_chan:   make(chan bool, 1),
+		in_progress: []ScannerJob{ownRunning, foreignRunning},
+		up_next:     []ScannerJob{ownQueued, foreignQueued},
+	}
+
+	// Album 5 is in the set but has no job.
+	if got := queue.CancelJobs(map[int]struct{}{1: {}, 3: {}, 5: {}}); got != 2 {
+		t.Errorf("Expected 2 jobs to be cancelled, got %d", got)
+	}
+	if ownRunning.ctx.Err() == nil || ownQueued.ctx.Err() == nil {
+		t.Error("Expected the jobs of the given albums to be cancelled")
+	}
+	if foreignRunning.ctx.Err() != nil || foreignQueued.ctx.Err() != nil {
+		t.Error("Expected the other albums' jobs to be left alone")
+	}
+	if len(queue.up_next) != 1 || queue.up_next[0].id != foreignQueued.id {
+		t.Errorf("Expected only the other album to stay queued, up_next: %+v", queue.up_next)
+	}
+}
+
+func TestScannerQueueDoneNotification(t *testing.T) {
+	done, running := makeScannerJob(1), makeScannerJob(2)
+	queue := ScannerQueue{
+		idle_chan:   make(chan bool, 1),
+		in_progress: []ScannerJob{done, running},
+		up_next:     []ScannerJob{makeScannerJob(3), makeScannerJob(4)},
+	}
+
+	queue.removeFinishedJob(done)
+	queue.CancelAllJobs()
+	queue.removeFinishedJob(running)
+
+	got := queue.doneNotification()
+	if got.Positive || got.Header != "Scanner stopped" || got.Content != "1 jobs finished\n3 jobs cancelled" {
+		t.Errorf("Expected a cancelled scan not to be announced as complete, got %+v", got)
+	}
+
+	// The next scan is not affected by what was cancelled in this one.
+	next := makeScannerJob(5)
+	queue.addJob(&next)
+	if got := queue.doneNotification(); !got.Positive || got.Header != "Scanner complete" {
+		t.Errorf("Expected an uncancelled scan to be announced as complete, got %+v", got)
+	}
+}
+
 func TestScannerQueueOneLiveJobPerAlbum(t *testing.T) {
 	t.Run("a running job keeps a second job for the same album off the queue", func(t *testing.T) {
 		mockScannerQueue := ScannerQueue{
@@ -332,7 +383,7 @@ func TestScannerQueueOneLiveJobPerAlbum(t *testing.T) {
 
 		// The album is listed once, not twice: the dead job is on its way out
 		// and has nothing left to report.
-		status := mockScannerQueue.GetQueueStatus()
+		status, _ := mockScannerQueue.GetQueueStatus()
 		if len(status) != 1 {
 			t.Fatalf("Expected one item for the album, got %+v", status)
 		}
@@ -373,5 +424,26 @@ func TestScannerQueueHoldsRestartUntilCancelledJobExits(t *testing.T) {
 	queue.removeFinishedJob(cancelledJob)
 	if got := queue.nextRunnableJob(); got != 0 {
 		t.Errorf("Expected the restart to run once the album is free, got index %d", got)
+	}
+}
+
+func TestScannerQueueTakeQueuedJob(t *testing.T) {
+	for index := range 3 {
+		queue := ScannerQueue{
+			up_next: []ScannerJob{makeScannerJob(0), makeScannerJob(1), makeScannerJob(2)},
+		}
+
+		if got := queue.takeQueuedJob(index).ctx.GetAlbum().ID; got != index {
+			t.Errorf("Expected to take album %d, got %d", index, got)
+		}
+
+		left := make([]int, 0, 2)
+		for _, job := range queue.up_next {
+			left = append(left, job.ctx.GetAlbum().ID)
+		}
+		want := slices.DeleteFunc([]int{0, 1, 2}, func(id int) bool { return id == index })
+		if !slices.Equal(left, want) {
+			t.Errorf("Expected %v to stay queued in order, got %v", want, left)
+		}
 	}
 }

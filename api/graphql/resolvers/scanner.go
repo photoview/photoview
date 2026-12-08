@@ -99,24 +99,13 @@ func (r *mutationResolver) CancelAllScanJobs(ctx context.Context) (int, error) {
 		return cancelAllScanJobs(), nil
 	}
 
-	// A non-admin cancels only what they could have started themselves, so
-	// this walks the queue rather than clearing it wholesale.
+	// A non-admin cancels only what they could have started themselves.
 	owned, err := ownedAlbumIDs(db, user)
 	if err != nil {
 		return 0, err
 	}
 
-	cancelled := 0
-	for _, item := range getScannerQueueStatus() {
-		if _, ok := owned[item.Album.ID]; !ok {
-			continue
-		}
-		if cancelScanJob(item.Album.ID) {
-			cancelled++
-		}
-	}
-
-	return cancelled, nil
+	return cancelScanJobs(owned), nil
 }
 
 // SetPeriodicScanInterval is the resolver for the setPeriodicScanInterval field.
@@ -188,8 +177,7 @@ func (r *queryResolver) ScannerQueueStatus(ctx context.Context, queuedLimit int)
 		return nil, fmt.Errorf("queuedLimit must be between 0 and %d", maxQueuedLimit)
 	}
 
-	items := getScannerQueueStatus()
-	finished := getFinishedAlbumIDs()
+	items, finished := getScannerQueueStatus()
 
 	// A non-admin sees, and counts, only the jobs for albums they own. The
 	// whole set comes from one query: a scan can queue thousands of albums,

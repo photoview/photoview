@@ -23,12 +23,11 @@ const maxQueuedLimit = 100
 // goroutine on first use.
 var getScannerQueueStatus = scanner_queue.GetQueueStatus
 
-// getFinishedAlbumIDs is a seam over scanner_queue.FinishedAlbumIDs, for the
-// same reason.
-var getFinishedAlbumIDs = scanner_queue.FinishedAlbumIDs
-
 // cancelScanJob is a seam over scanner_queue.CancelJob, for the same reason.
 var cancelScanJob = scanner_queue.CancelJob
+
+// cancelScanJobs is a seam over scanner_queue.CancelJobs, for the same reason.
+var cancelScanJobs = scanner_queue.CancelJobs
 
 // cancelAllScanJobs is a seam over scanner_queue.CancelAllJobs, for the same
 // reason.

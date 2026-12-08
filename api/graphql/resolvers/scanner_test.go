@@ -35,7 +35,7 @@ func TestScannerQueueVisibilityAndCancel(t *testing.T) {
 	assert.NoError(t, err)
 
 	origStatus := getScannerQueueStatus
-	getScannerQueueStatus = func() []models.ScannerQueueItem {
+	getScannerQueueStatus = func() ([]models.ScannerQueueItem, []int) {
 		items := []models.ScannerQueueItem{
 			{Album: &ownedAlbum, Status: models.ScannerJobStatusRunning},
 			{Album: &foreignAlbum, Status: models.ScannerJobStatusQueued},
@@ -44,15 +44,9 @@ func TestScannerQueueVisibilityAndCancel(t *testing.T) {
 		for i := range foreignQueued {
 			items = append(items, models.ScannerQueueItem{Album: &foreignQueued[i], Status: models.ScannerJobStatusQueued})
 		}
-		return items
+		return items, []int{ownedChild.ID, foreignAlbum.ID, foreignQueued[0].ID}
 	}
 	t.Cleanup(func() { getScannerQueueStatus = origStatus })
-
-	origFinished := getFinishedAlbumIDs
-	getFinishedAlbumIDs = func() []int {
-		return []int{ownedChild.ID, foreignAlbum.ID, foreignQueued[0].ID}
-	}
-	t.Cleanup(func() { getFinishedAlbumIDs = origFinished })
 
 	cancelled := make([]int, 0)
 	origCancel := cancelScanJob
@@ -61,6 +55,14 @@ func TestScannerQueueVisibilityAndCancel(t *testing.T) {
 		return true
 	}
 	t.Cleanup(func() { cancelScanJob = origCancel })
+
+	var cancelledSet map[int]struct{}
+	origCancelJobs := cancelScanJobs
+	cancelScanJobs = func(albumIDs map[int]struct{}) int {
+		cancelledSet = albumIDs
+		return 2
+	}
+	t.Cleanup(func() { cancelScanJobs = origCancelJobs })
 
 	allCancelled := 0
 	origCancelAll := cancelAllScanJobs
@@ -139,12 +141,10 @@ func TestScannerQueueVisibilityAndCancel(t *testing.T) {
 	})
 
 	t.Run("cancel all only reaches a user's own jobs", func(t *testing.T) {
-		cancelled = cancelled[:0]
-
 		count, err := m.CancelAllScanJobs(auth.AddUserToContext(context.Background(), owner))
 		assert.NoError(t, err)
 		assert.Equal(t, 2, count)
-		assert.Equal(t, []int{ownedAlbum.ID, ownedChild.ID}, cancelled)
+		assert.Equal(t, map[int]struct{}{ownedAlbum.ID: {}, ownedChild.ID: {}}, cancelledSet)
 		assert.Zero(t, allCancelled, "a non-admin must not clear the whole queue")
 	})
 

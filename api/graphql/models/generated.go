@@ -87,7 +87,8 @@ type ScannerQueueStatus struct {
 	RunningCount int `json:"runningCount"`
 	// Jobs waiting to run, including those beyond queuedLimit.
 	QueuedCount int `json:"queuedCount"`
-	// Jobs of the current scan that have finished. Cancelled jobs are not counted.
+	// Jobs of the current scan that are done, including those that failed.
+	// Cancelled jobs are not counted.
 	FinishedCount int `json:"finishedCount"`
 }
 
