@@ -155,6 +155,18 @@
     },
     "scanner": {
       "description": "Skanuje wszystkich użytkowników w poszukiwaniu nowych lub zaktualizowanych mediów",
+      "queue_status": {
+        "cancel": "",
+        "cancel_all": "",
+        "more_queued_one": "",
+        "more_queued_few": "",
+        "more_queued_many": "",
+        "more_queued_other": "",
+        "progress": "",
+        "queued": "",
+        "running": "",
+        "title": ""
+      },
       "scan_all_users": "Przeskanuj wszystkich użytkowników",
       "title": "Skaner"
     },
