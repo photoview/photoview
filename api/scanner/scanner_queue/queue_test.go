@@ -7,8 +7,10 @@ import (
 	"testing"
 
 	"github.com/photoview/photoview/api/graphql/models"
+	"github.com/photoview/photoview/api/graphql/notification"
 	"github.com/photoview/photoview/api/scanner/scanner_cache"
 	"github.com/photoview/photoview/api/scanner/scanner_task"
+	"github.com/photoview/photoview/api/utils"
 )
 
 var _ = flag.Bool("database", false, "run database integration tests")
@@ -162,8 +164,16 @@ func TestScannerQueueFinishedJobs(t *testing.T) {
 		t.Fatalf("Expected a job added mid-scan to keep the progress, got %v", got)
 	}
 
+	// The same goes while the last job is still running.
+	queue.up_next, queue.in_progress = nil, []ScannerJob{makeScannerJob(12)}
+	job = makeScannerJob(13)
+	queue.addJob(&job)
+	if _, got := queue.GetQueueStatus(); len(got) != 1 {
+		t.Fatalf("Expected a job added during the last one to keep the progress, got %v", got)
+	}
+
 	// Once the queue has run dry, the next job starts a new scan.
-	queue.up_next = nil
+	queue.up_next, queue.in_progress = nil, nil
 	next := makeScannerJob(11)
 	queue.addJob(&next)
 	if _, got := queue.GetQueueStatus(); len(got) != 0 {
@@ -445,5 +455,32 @@ func TestScannerQueueTakeQueuedJob(t *testing.T) {
 		if !slices.Equal(left, want) {
 			t.Errorf("Expected %v to stay queued in order, got %v", want, left)
 		}
+	}
+}
+
+func TestScannerQueueProcessQueueAfterCancel(t *testing.T) {
+	notifications := make(chan *models.Notification, 10)
+	listenerID := notification.RegisterListener(&models.User{}, notifications)
+	t.Cleanup(func() { notification.DeregisterListener(listenerID) })
+
+	cancelledJob := makeScannerJob(100)
+	queue := ScannerQueue{
+		idle_chan:   make(chan bool, 1),
+		in_progress: []ScannerJob{cancelledJob},
+		settings:    ScannerQueueSettings{max_concurrent_tasks: 2},
+	}
+	queue.CancelAllJobs()
+
+	// The cancelled job is still finishing its file: the scan is not over.
+	throttle := utils.NewThrottle(0)
+	queue.processQueue(&throttle)
+	if got := <-notifications; got.Header != "Scanning media" {
+		t.Errorf("Expected the scan to be reported as running, got %+v", got)
+	}
+
+	queue.removeFinishedJob(cancelledJob)
+	queue.processQueue(&throttle)
+	if got := <-notifications; got.Header != "Scanner stopped" || got.Positive {
+		t.Errorf("Expected the scan to be reported as stopped, got %+v", got)
 	}
 }
