@@ -3,6 +3,7 @@ package models
 import (
 	"crypto/rand"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/pkg/errors"
@@ -45,7 +46,15 @@ type UserPreferences struct {
 	UserID   int  `gorm:"not null;index"`
 	User     User `gorm:"constraint:OnDelete:CASCADE;"`
 	Language *LanguageTranslation
+
+	// DefaultAlbumOrderBy and DefaultAlbumOrderDirection are used to sort the media of an album,
+	// when the user hasn't selected another sorting for it. The built-in default is used if they are nil.
+	DefaultAlbumOrderBy        *string
+	DefaultAlbumOrderDirection *OrderDirection
 }
+
+// albumOrderByValues are the media columns, that an album can be sorted by from the UI
+var albumOrderByValues = []string{"date_shot", "updated_at", "title", "type"}
 
 func (u *UserPreferences) BeforeSave(tx *gorm.DB) error {
 
@@ -66,6 +75,18 @@ func (u *UserPreferences) BeforeSave(tx *gorm.DB) error {
 		if !foundMatch {
 			return errors.New("invalid language value")
 		}
+	}
+
+	if u.DefaultAlbumOrderBy != nil && *u.DefaultAlbumOrderBy == "" {
+		u.DefaultAlbumOrderBy = nil
+	}
+
+	if u.DefaultAlbumOrderBy != nil && !slices.Contains(albumOrderByValues, *u.DefaultAlbumOrderBy) {
+		return errors.New("invalid default album order by value")
+	}
+
+	if u.DefaultAlbumOrderDirection != nil && !u.DefaultAlbumOrderDirection.IsValid() {
+		return errors.New("invalid default album order direction value")
 	}
 
 	return nil

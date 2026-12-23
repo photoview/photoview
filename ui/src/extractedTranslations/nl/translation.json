@@ -163,6 +163,10 @@
         "description": "Wijzig de taal voor deze gebruiker",
         "label": "Website taal"
       },
+      "default_album_sorting": {
+        "description": "Hoe albums worden gesorteerd, totdat op de albumpagina een andere sortering wordt gekozen",
+        "label": "Standaardsortering van albums"
+      },
       "language_selector": {
         "placeholder": "Selecteer taal"
       },

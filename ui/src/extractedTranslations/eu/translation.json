@@ -157,6 +157,10 @@
         "description": "Aldatu webgunearen hizkuntza erabiltzaile honentzat",
         "label": "Webgunearen hizkuntza"
       },
+      "default_album_sorting": {
+        "description": "Nola sailkatzen diren albumak, albumaren orrian beste sailkapen bat hautatu arte",
+        "label": "Albumen sailkapen lehenetsia"
+      },
       "language_selector": {
         "placeholder": "Aukeratu hizkuntza"
       },

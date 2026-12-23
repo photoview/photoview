@@ -3,6 +3,7 @@ import { authToken } from '../../helpers/authentication'
 import { useTranslation } from 'react-i18next'
 import { OrderDirection } from '../../__generated__/globalTypes'
 import { MediaOrdering, SetOrderingFn } from '../../hooks/useOrderingParams'
+import { TranslationFn } from '../../localization'
 import Checkbox from '../../primitives/form/Checkbox'
 
 import { ReactComponent as SortingIcon } from './icons/sorting.svg'
@@ -13,6 +14,25 @@ import classNames from 'classnames'
 
 export type SortingOptionValue = 'date_shot' | 'updated_at' | 'title' | 'type'
 export type SortingOption = { value: SortingOptionValue; label: string }
+
+export const albumSortingOptions = (t: TranslationFn): SortingOption[] => [
+  {
+    value: 'date_shot',
+    label: t('album_filter.sorting_options.date_shot', 'Date shot'),
+  },
+  {
+    value: 'updated_at',
+    label: t('album_filter.sorting_options.date_imported', 'Date imported'),
+  },
+  {
+    value: 'title',
+    label: t('album_filter.sorting_options.title', 'Title'),
+  },
+  {
+    value: 'type',
+    label: t('album_filter.sorting_options.type', 'Kind'),
+  },
+]
 
 export type FavoriteCheckboxProps = {
   onlyFavorites: boolean
@@ -65,27 +85,7 @@ const SortingOptions = ({
     }
   }
 
-  const defaultOptions = React.useMemo(
-    () => [
-      {
-        value: 'date_shot',
-        label: t('album_filter.sorting_options.date_shot', 'Date shot'),
-      },
-      {
-        value: 'updated_at',
-        label: t('album_filter.sorting_options.date_imported', 'Date imported'),
-      },
-      {
-        value: 'title',
-        label: t('album_filter.sorting_options.title', 'Title'),
-      },
-      {
-        value: 'type',
-        label: t('album_filter.sorting_options.type', 'Kind'),
-      },
-    ],
-    [t]
-  )
+  const defaultOptions = React.useMemo(() => albumSortingOptions(t), [t])
 
   const sortingOptions = items ?? defaultOptions
 

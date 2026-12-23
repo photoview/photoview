@@ -163,6 +163,10 @@
         "description": "Zmień język strony dla tego użytkownika",
         "label": "Język witryny"
       },
+      "default_album_sorting": {
+        "description": "Sposób sortowania albumów, dopóki na stronie albumu nie zostanie wybrane inne sortowanie",
+        "label": "Domyślne sortowanie albumów"
+      },
       "language_selector": {
         "placeholder": "Wybierz język"
       },

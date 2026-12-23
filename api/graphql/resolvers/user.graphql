@@ -35,6 +35,10 @@ enum LanguageTranslation {
 type UserPreferences {
   id: ID!
   language: LanguageTranslation
+  "The media field used to sort albums, when no other sorting has been selected"
+  defaultAlbumOrderBy: String
+  "The direction used to sort albums, when no other sorting has been selected"
+  defaultAlbumOrderDirection: OrderDirection
 }
 
 type AuthorizeResult {
@@ -96,6 +100,10 @@ extend type Mutation {
   """
   userRemoveRootAlbum(userId: ID!, albumId: ID!): Album @isAdmin
 
-  "Change user preferences for the logged in user"
-  changeUserPreferences(language: String): UserPreferences! @isAuthorized
+  "Change user preferences for the logged in user, omitted preferences are left unchanged"
+  changeUserPreferences(
+    language: String
+    defaultAlbumOrderBy: String
+    defaultAlbumOrderDirection: OrderDirection
+  ): UserPreferences! @isAuthorized
 }

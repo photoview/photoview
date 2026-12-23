@@ -157,6 +157,10 @@
         "description": "Bu kullanıcıya özel web sitesi dilini değiştir",
         "label": "Web sitesi dili"
       },
+      "default_album_sorting": {
+        "description": "Albüm sayfasında başka bir sıralama seçilene kadar albümlerin nasıl sıralanacağı",
+        "label": "Varsayılan albüm sıralaması"
+      },
       "language_selector": {
         "placeholder": "Dil seç"
       },

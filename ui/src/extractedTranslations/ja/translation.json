@@ -163,6 +163,10 @@
         "description": "このユーザーの言語を変更",
         "label": "言語"
       },
+      "default_album_sorting": {
+        "description": "アルバムページで別の並び替えを選択するまで使用される並び替え",
+        "label": "アルバムの既定の並び替え"
+      },
       "language_selector": {
         "placeholder": "言語を選択"
       },

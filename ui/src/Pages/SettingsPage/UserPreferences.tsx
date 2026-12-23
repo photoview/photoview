@@ -3,7 +3,11 @@ import gql from 'graphql-tag'
 import React, { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
-import { LanguageTranslation } from '../../__generated__/globalTypes'
+import {
+  LanguageTranslation,
+  OrderDirection,
+} from '../../__generated__/globalTypes'
+import { albumSortingOptions } from '../../components/album/AlbumFilter'
 import Dropdown from '../../primitives/form/Dropdown'
 import { Button } from '../../primitives/form/Input'
 import {
@@ -58,20 +62,43 @@ const themePreferences = (t: TranslationFn) => [
   },
 ]
 
-const CHANGE_USER_PREFERENCES = gql`
-  mutation changeUserPreferences($language: String) {
-    changeUserPreferences(language: $language) {
+const orderDirections = (t: TranslationFn) => [
+  {
+    label: t('album_filter.order_direction.ascending', 'Ascending'),
+    value: OrderDirection.ASC,
+  },
+  {
+    label: t('album_filter.order_direction.descending', 'Descending'),
+    value: OrderDirection.DESC,
+  },
+]
+
+export const CHANGE_USER_PREFERENCES = gql`
+  mutation changeUserPreferences(
+    $language: String
+    $defaultAlbumOrderBy: String
+    $defaultAlbumOrderDirection: OrderDirection
+  ) {
+    changeUserPreferences(
+      language: $language
+      defaultAlbumOrderBy: $defaultAlbumOrderBy
+      defaultAlbumOrderDirection: $defaultAlbumOrderDirection
+    ) {
       id
       language
+      defaultAlbumOrderBy
+      defaultAlbumOrderDirection
     }
   }
 `
 
-const MY_USER_PREFERENCES = gql`
+export const MY_USER_PREFERENCES = gql`
   query myUserPreferences {
     myUserPreferences {
       id
       language
+      defaultAlbumOrderBy
+      defaultAlbumOrderDirection
     }
   }
 `
@@ -155,6 +182,46 @@ const UserPreferences = () => {
           })
         }}
         selected={data?.myUserPreferences.language || undefined}
+        disabled={loadingPrefs}
+      />
+      <label htmlFor="user_pref_default_album_sorting_field">
+        <InputLabelTitle>
+          {t(
+            'settings.user_preferences.default_album_sorting.label',
+            'Default album sorting'
+          )}
+        </InputLabelTitle>
+        <InputLabelDescription>
+          {t(
+            'settings.user_preferences.default_album_sorting.description',
+            'How albums are sorted, until another sorting is selected on the album page'
+          )}
+        </InputLabelDescription>
+      </label>
+      <Dropdown
+        id="user_pref_default_album_sorting_field"
+        items={albumSortingOptions(t)}
+        setSelected={defaultAlbumOrderBy => {
+          changePrefs({ variables: { defaultAlbumOrderBy } })
+        }}
+        selected={data?.myUserPreferences.defaultAlbumOrderBy ?? 'date_shot'}
+        disabled={loadingPrefs}
+      />
+      <Dropdown
+        className="ml-2"
+        aria-label={t('album_filter.sort_direction', 'Sort direction')}
+        items={orderDirections(t)}
+        setSelected={direction => {
+          changePrefs({
+            variables: {
+              defaultAlbumOrderDirection: direction as OrderDirection,
+            },
+          })
+        }}
+        selected={
+          data?.myUserPreferences.defaultAlbumOrderDirection ??
+          OrderDirection.ASC
+        }
         disabled={loadingPrefs}
       />
       <label htmlFor="user_pref_change_theme_field">

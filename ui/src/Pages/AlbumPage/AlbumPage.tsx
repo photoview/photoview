@@ -9,11 +9,22 @@ import useScrollPagination from '../../hooks/useScrollPagination'
 import PaginateLoader from '../../components/PaginateLoader'
 import { useTranslation } from 'react-i18next'
 import { albumQuery, albumQueryVariables } from './__generated__/albumQuery'
+import { albumDefaultSorting } from './__generated__/albumDefaultSorting'
 import useOrderingParams from '../../hooks/useOrderingParams'
 import { useParams } from 'react-router-dom'
 import { isNil } from '../../helpers/utils'
 
-const ALBUM_QUERY = gql`
+export const ALBUM_DEFAULT_SORTING_QUERY = gql`
+  query albumDefaultSorting {
+    myUserPreferences {
+      id
+      defaultAlbumOrderBy
+      defaultAlbumOrderDirection
+    }
+  }
+`
+
+export const ALBUM_QUERY = gql`
   ${ALBUM_GALLERY_FRAGMENT}
 
   query albumQuery(
@@ -41,16 +52,25 @@ function AlbumPage() {
   const { t } = useTranslation()
 
   const urlParams = useURLParameters()
-  const orderParams = useOrderingParams(urlParams)
+  const { data: defaultSorting, loading: loadingDefaultSorting } =
+    useQuery<albumDefaultSorting>(ALBUM_DEFAULT_SORTING_QUERY)
+  const orderParams = useOrderingParams(
+    urlParams,
+    defaultSorting?.myUserPreferences.defaultAlbumOrderBy ?? undefined,
+    defaultSorting?.myUserPreferences.defaultAlbumOrderDirection ?? undefined
+  )
 
   const onlyFavorites = urlParams.getParam('favorites') == '1' ? true : false
   const setOnlyFavorites = (favorites: boolean) =>
     urlParams.setParam('favorites', favorites ? '1' : '0')
 
-  const { loading, error, data, refetch, fetchMore } = useQuery<
-    albumQuery,
-    albumQueryVariables
-  >(ALBUM_QUERY, {
+  const {
+    loading: loadingAlbum,
+    error,
+    data,
+    refetch,
+    fetchMore,
+  } = useQuery<albumQuery, albumQueryVariables>(ALBUM_QUERY, {
     variables: {
       id: albumId,
       onlyFavorites,
@@ -59,7 +79,10 @@ function AlbumPage() {
       offset: 0,
       limit: 200,
     },
+    // wait for the default sorting, to not load the album twice
+    skip: loadingDefaultSorting,
   })
+  const loading = loadingDefaultSorting || loadingAlbum
 
   const { containerElem, finished: finishedLoadingMore } =
     useScrollPagination<albumQuery>({

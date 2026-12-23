@@ -163,6 +163,10 @@
         "description": "修改网站语言，仅对本用户生效",
         "label": "网站语言"
       },
+      "default_album_sorting": {
+        "description": "在相册页面选择其他排序方式之前，相册使用的排序方式",
+        "label": "相册默认排序"
+      },
       "language_selector": {
         "placeholder": "选择语言"
       },

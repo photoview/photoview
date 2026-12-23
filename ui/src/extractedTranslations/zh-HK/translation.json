@@ -163,6 +163,10 @@
         "description": "Change website language specific for this user",
         "label": "Website language"
       },
+      "default_album_sorting": {
+        "description": "在相簿頁面選擇其他排序方式之前，相簿使用的排序方式",
+        "label": "相簿預設排序"
+      },
       "language_selector": {
         "placeholder": "Select language"
       },
