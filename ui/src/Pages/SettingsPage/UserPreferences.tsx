@@ -194,7 +194,7 @@ const UserPreferences = () => {
         <InputLabelDescription>
           {t(
             'settings.user_preferences.default_album_sorting.description',
-            'How albums are sorted, until another sorting is selected on the album page'
+            'How the media in each album is sorted, until another sorting is selected on the album page. The direction also applies to subalbums.'
           )}
         </InputLabelDescription>
       </label>

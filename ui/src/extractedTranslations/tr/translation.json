@@ -158,7 +158,7 @@
         "label": "Web sitesi dili"
       },
       "default_album_sorting": {
-        "description": "Albüm sayfasında başka bir sıralama seçilene kadar albümlerin nasıl sıralanacağı",
+        "description": "Albüm sayfasında başka bir sıralama seçilene kadar her albümdeki medyanın nasıl sıralanacağı. Sıralama yönü alt albümler için de geçerlidir.",
         "label": "Varsayılan albüm sıralaması"
       },
       "language_selector": {

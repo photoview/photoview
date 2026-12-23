@@ -164,7 +164,7 @@
         "label": "Język witryny"
       },
       "default_album_sorting": {
-        "description": "Sposób sortowania albumów, dopóki na stronie albumu nie zostanie wybrane inne sortowanie",
+        "description": "Sposób sortowania multimediów w każdym albumie, dopóki na stronie albumu nie zostanie wybrane inne sortowanie. Kierunek dotyczy także podalbumów.",
         "label": "Domyślne sortowanie albumów"
       },
       "language_selector": {

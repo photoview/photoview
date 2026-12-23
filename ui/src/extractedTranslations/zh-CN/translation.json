@@ -164,7 +164,7 @@
         "label": "网站语言"
       },
       "default_album_sorting": {
-        "description": "在相册页面选择其他排序方式之前，相册使用的排序方式",
+        "description": "在相册页面选择其他排序方式之前，每个相册中的媒体使用的排序方式。排序方向也适用于子相册。",
         "label": "相册默认排序"
       },
       "language_selector": {

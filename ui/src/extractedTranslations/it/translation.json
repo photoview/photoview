@@ -164,7 +164,7 @@
         "label": "Lingua Photoview"
       },
       "default_album_sorting": {
-        "description": "Come vengono ordinati gli album, finché non si sceglie un altro ordinamento nella pagina dell'album",
+        "description": "Come vengono ordinati i media di ogni album, finché non si sceglie un altro ordinamento nella pagina dell'album. La direzione si applica anche ai sottoalbum.",
         "label": "Ordinamento predefinito degli album"
       },
       "language_selector": {

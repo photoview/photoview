@@ -13,11 +13,11 @@ export interface albumDefaultSorting_myUserPreferences {
   __typename: 'UserPreferences'
   id: string
   /**
-   * The media field used to sort albums, when no other sorting has been selected
+   * The field used to sort the media of albums, when no other sorting has been selected
    */
   defaultAlbumOrderBy: string | null
   /**
-   * The direction used to sort albums, when no other sorting has been selected
+   * The direction used to sort the media and subalbums of albums, when no other sorting has been selected
    */
   defaultAlbumOrderDirection: OrderDirection | null
 }

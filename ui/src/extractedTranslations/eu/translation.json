@@ -158,7 +158,7 @@
         "label": "Webgunearen hizkuntza"
       },
       "default_album_sorting": {
-        "description": "Nola sailkatzen diren albumak, albumaren orrian beste sailkapen bat hautatu arte",
+        "description": "Nola sailkatzen den album bakoitzaren edukia, albumaren orrian beste sailkapen bat hautatu arte. Norabidea azpialbumei ere aplikatzen zaie.",
         "label": "Albumen sailkapen lehenetsia"
       },
       "language_selector": {

@@ -164,7 +164,7 @@
         "label": "Språk"
       },
       "default_album_sorting": {
-        "description": "Hur album sorteras, tills en annan sortering väljs på albumsidan",
+        "description": "Hur media i varje album sorteras, tills en annan sortering väljs på albumsidan. Riktningen gäller även för underalbum.",
         "label": "Standardsortering för album"
       },
       "language_selector": {

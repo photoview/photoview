@@ -164,7 +164,7 @@
         "label": "Idioma de la página"
       },
       "default_album_sorting": {
-        "description": "Cómo se ordenan los álbumes hasta que se elige otra ordenación en la página del álbum",
+        "description": "Cómo se ordenan los archivos de cada álbum hasta que se elige otra ordenación en la página del álbum. La dirección también se aplica a los subálbumes.",
         "label": "Ordenación predeterminada de los álbumes"
       },
       "language_selector": {

@@ -164,7 +164,7 @@
         "label": "Website taal"
       },
       "default_album_sorting": {
-        "description": "Hoe albums worden gesorteerd, totdat op de albumpagina een andere sortering wordt gekozen",
+        "description": "Hoe de media in elk album worden gesorteerd, totdat op de albumpagina een andere sortering wordt gekozen. De richting geldt ook voor subalbums.",
         "label": "Standaardsortering van albums"
       },
       "language_selector": {
