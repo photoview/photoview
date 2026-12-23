@@ -143,7 +143,7 @@ type ComplexityRoot struct {
 
 	Mutation struct {
 		AuthorizeUser               func(childComplexity int, username string, password string) int
-		ChangeUserPreferences       func(childComplexity int, language *string) int
+		ChangeUserPreferences       func(childComplexity int, language *string, defaultAlbumOrderBy *string, defaultAlbumOrderDirection *models.OrderDirection) int
 		CombineFaceGroups           func(childComplexity int, destinationFaceGroupID int, sourceFaceGroupIDs []int) int
 		CreateUser                  func(childComplexity int, username string, password *string, admin bool, rootPath *string) int
 		DeleteShareToken            func(childComplexity int, token string) int
@@ -252,8 +252,10 @@ type ComplexityRoot struct {
 	}
 
 	UserPreferences struct {
-		ID       func(childComplexity int) int
-		Language func(childComplexity int) int
+		DefaultAlbumOrderBy        func(childComplexity int) int
+		DefaultAlbumOrderDirection func(childComplexity int) int
+		ID                         func(childComplexity int) int
+		Language                   func(childComplexity int) int
 	}
 
 	VideoMetadata struct {
@@ -333,7 +335,7 @@ type MutationResolver interface {
 	DeleteUser(ctx context.Context, id int) (*models.User, error)
 	UserAddRootPath(ctx context.Context, id int, rootPath string) (*models.Album, error)
 	UserRemoveRootAlbum(ctx context.Context, userID int, albumID int) (*models.Album, error)
-	ChangeUserPreferences(ctx context.Context, language *string) (*models.UserPreferences, error)
+	ChangeUserPreferences(ctx context.Context, language *string, defaultAlbumOrderBy *string, defaultAlbumOrderDirection *models.OrderDirection) (*models.UserPreferences, error)
 }
 type QueryResolver interface {
 	MyAlbums(ctx context.Context, order *models.Ordering, paginate *models.Pagination, onlyRoot *bool, showEmpty *bool, onlyWithFavorites *bool) ([]*models.Album, error)
@@ -812,7 +814,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.ComplexityRoot.Mutation.ChangeUserPreferences(childComplexity, args["language"].(*string)), true
+		return e.ComplexityRoot.Mutation.ChangeUserPreferences(childComplexity, args["language"].(*string), args["defaultAlbumOrderBy"].(*string), args["defaultAlbumOrderDirection"].(*models.OrderDirection)), true
 	case "Mutation.combineFaceGroups":
 		if e.ComplexityRoot.Mutation.CombineFaceGroups == nil {
 			break
@@ -1462,6 +1464,18 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.User.Username(childComplexity), true
 
+	case "UserPreferences.defaultAlbumOrderBy":
+		if e.ComplexityRoot.UserPreferences.DefaultAlbumOrderBy == nil {
+			break
+		}
+
+		return e.ComplexityRoot.UserPreferences.DefaultAlbumOrderBy(childComplexity), true
+	case "UserPreferences.defaultAlbumOrderDirection":
+		if e.ComplexityRoot.UserPreferences.DefaultAlbumOrderDirection == nil {
+			break
+		}
+
+		return e.ComplexityRoot.UserPreferences.DefaultAlbumOrderDirection(childComplexity), true
 	case "UserPreferences.id":
 		if e.ComplexityRoot.UserPreferences.ID == nil {
 			break
@@ -1963,6 +1977,10 @@ func (ec *executionContext) childFields_UserPreferences(ctx context.Context, fie
 		return ec.fieldContext_UserPreferences_id(ctx, field)
 	case "language":
 		return ec.fieldContext_UserPreferences_language(ctx, field)
+	case "defaultAlbumOrderBy":
+		return ec.fieldContext_UserPreferences_defaultAlbumOrderBy(ctx, field)
+	case "defaultAlbumOrderDirection":
+		return ec.fieldContext_UserPreferences_defaultAlbumOrderDirection(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type UserPreferences", field.Name)
 }
@@ -2208,6 +2226,22 @@ func (ec *executionContext) field_Mutation_changeUserPreferences_args(ctx contex
 		return nil, err
 	}
 	args["language"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "defaultAlbumOrderBy",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["defaultAlbumOrderBy"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "defaultAlbumOrderDirection",
+		func(ctx context.Context, v any) (*models.OrderDirection, error) {
+			return ec.unmarshalOOrderDirection2ᚖgithubᚗcomᚋphotoviewᚋphotoviewᚋapiᚋgraphqlᚋmodelsᚐOrderDirection(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["defaultAlbumOrderDirection"] = arg2
 	return args, nil
 }
 
@@ -6132,7 +6166,7 @@ func (ec *executionContext) _Mutation_changeUserPreferences(ctx context.Context,
 		},
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Mutation().ChangeUserPreferences(ctx, fc.Args["language"].(*string))
+			return ec.Resolvers.Mutation().ChangeUserPreferences(ctx, fc.Args["language"].(*string), fc.Args["defaultAlbumOrderBy"].(*string), fc.Args["defaultAlbumOrderDirection"].(*models.OrderDirection))
 		},
 		func(ctx context.Context, next graphql.Resolver) graphql.Resolver {
 			directive0 := next
@@ -8079,6 +8113,52 @@ func (ec *executionContext) _UserPreferences_language(ctx context.Context, field
 }
 func (ec *executionContext) fieldContext_UserPreferences_language(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("UserPreferences", field, false, false, "LanguageTranslation")
+}
+
+func (ec *executionContext) _UserPreferences_defaultAlbumOrderBy(ctx context.Context, field graphql.CollectedField, obj *models.UserPreferences) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_UserPreferences_defaultAlbumOrderBy(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.DefaultAlbumOrderBy, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_UserPreferences_defaultAlbumOrderBy(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("UserPreferences", field, false, false, "String")
+}
+
+func (ec *executionContext) _UserPreferences_defaultAlbumOrderDirection(ctx context.Context, field graphql.CollectedField, obj *models.UserPreferences) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_UserPreferences_defaultAlbumOrderDirection(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.DefaultAlbumOrderDirection, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *models.OrderDirection) graphql.Marshaler {
+			return ec.marshalOOrderDirection2ᚖgithubᚗcomᚋphotoviewᚋphotoviewᚋapiᚋgraphqlᚋmodelsᚐOrderDirection(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_UserPreferences_defaultAlbumOrderDirection(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("UserPreferences", field, false, false, "OrderDirection")
 }
 
 func (ec *executionContext) _VideoMetadata_id(ctx context.Context, field graphql.CollectedField, obj *models.VideoMetadata) (ret graphql.Marshaler) {
@@ -10952,6 +11032,16 @@ func (ec *executionContext) _UserPreferences(ctx context.Context, sel ast.Select
 			}
 		case "language":
 			out.Values[i] = ec._UserPreferences_language(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "defaultAlbumOrderBy":
+			out.Values[i] = ec._UserPreferences_defaultAlbumOrderBy(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "defaultAlbumOrderDirection":
+			out.Values[i] = ec._UserPreferences_defaultAlbumOrderDirection(ctx, field, obj)
 			if out.Values[i] == graphql.RequiredNull {
 				out.Invalids++
 			}

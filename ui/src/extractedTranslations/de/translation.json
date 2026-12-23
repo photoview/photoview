@@ -163,6 +163,10 @@
         "description": "Ändert die Spracheinstellungen der Website für diesen Benutzer",
         "label": "Sprache"
       },
+      "default_album_sorting": {
+        "description": "Wie die Medien in jedem Album sortiert werden, bis auf der Albumseite eine andere Sortierung ausgewählt wird. Die Richtung gilt auch für Unteralben.",
+        "label": "Standardsortierung für Alben"
+      },
       "language_selector": {
         "placeholder": "Sprache auswählen"
       },

@@ -163,6 +163,10 @@
         "description": "Andrä språk specifikt för den här användaren",
         "label": "Språk"
       },
+      "default_album_sorting": {
+        "description": "Hur media i varje album sorteras, tills en annan sortering väljs på albumsidan. Riktningen gäller även för underalbum.",
+        "label": "Standardsortering för album"
+      },
       "language_selector": {
         "placeholder": "Välj språk"
       },

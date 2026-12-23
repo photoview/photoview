@@ -163,6 +163,10 @@
         "description": "Alterar o idioma do website específico para este utilizador",
         "label": "Idioma do website"
       },
+      "default_album_sorting": {
+        "description": "Como a mídia de cada álbum é ordenada, até ser escolhida outra ordenação na página do álbum. O sentido também se aplica aos subálbuns.",
+        "label": "Ordenação predefinida dos álbuns"
+      },
       "language_selector": {
         "placeholder": "Selecionar Idioma"
       },

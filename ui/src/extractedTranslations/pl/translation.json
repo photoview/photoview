@@ -163,6 +163,10 @@
         "description": "Zmień język strony dla tego użytkownika",
         "label": "Język witryny"
       },
+      "default_album_sorting": {
+        "description": "Sposób sortowania multimediów w każdym albumie, dopóki na stronie albumu nie zostanie wybrane inne sortowanie. Kierunek dotyczy także podalbumów.",
+        "label": "Domyślne sortowanie albumów"
+      },
       "language_selector": {
         "placeholder": "Wybierz język"
       },
