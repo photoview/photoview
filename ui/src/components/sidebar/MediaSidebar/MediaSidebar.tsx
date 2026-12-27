@@ -176,7 +176,8 @@ const SidebarContent = ({ media, hidePreview }: SidebarContentProps) => {
 
   let sidebarMap = null
   const mediaCoordinates = media.exif?.coordinates
-  if (mediaCoordinates) {
+  // The map query requires login, so skip it for anonymous share visitors
+  if (mediaCoordinates && authToken()) {
     sidebarMap = <MediaSidebarMap coordinates={mediaCoordinates} />
   }
 

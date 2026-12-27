@@ -6,8 +6,15 @@ import { MediaType } from '../../../__generated__/globalTypes'
 import { MemoryRouter } from 'react-router'
 
 import * as authentication from '../../../helpers/authentication'
+import useMapboxMap from '../../mapbox/MapboxMap'
 
 vi.mock('../../../helpers/authentication.ts')
+vi.mock('../../mapbox/MapboxMap', () => ({
+  default: vi.fn(() => ({
+    mapContainer: <div data-testid="map" />,
+    mapboxToken: 'mapbox-token',
+  })),
+}))
 
 const authToken = vi.mocked(authentication.authToken)
 
@@ -81,5 +88,52 @@ describe('MediaSidebar', () => {
     expect(screen.getByText('Album path')).toBeInTheDocument()
 
     screen.debug()
+  })
+
+  describe('media with coordinates', () => {
+    const mediaWithCoordinates: MediaSidebarMedia = {
+      ...media,
+      exif: {
+        __typename: 'MediaEXIF',
+        id: '1',
+        coordinates: {
+          __typename: 'Coordinates',
+          latitude: 55.6761,
+          longitude: 12.5683,
+        },
+      } as MediaSidebarMedia['exif'],
+    }
+
+    const renderSidebar = () =>
+      render(
+        <MockedProvider mocks={[]} addTypename={false}>
+          <MemoryRouter>
+            <MediaSidebar media={mediaWithCoordinates} />
+          </MemoryRouter>
+        </MockedProvider>
+      )
+
+    beforeEach(() => {
+      vi.mocked(useMapboxMap).mockClear()
+    })
+
+    test('does not load the map, unauthorized', () => {
+      authToken.mockImplementation(() => undefined)
+
+      renderSidebar()
+
+      expect(screen.getByText('122A6069.jpg')).toBeInTheDocument()
+      expect(screen.queryByText('Location')).not.toBeInTheDocument()
+      expect(useMapboxMap).not.toHaveBeenCalled()
+    })
+
+    test('shows the map, authorized', () => {
+      authToken.mockImplementation(() => 'token-here')
+
+      renderSidebar()
+
+      expect(screen.getByText('Location')).toBeInTheDocument()
+      expect(screen.getByTestId('map')).toBeInTheDocument()
+    })
   })
 })
