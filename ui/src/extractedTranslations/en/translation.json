@@ -163,6 +163,10 @@
         "description": "Change website language specific for this user",
         "label": "Website language"
       },
+      "default_album_sorting": {
+        "description": "How the media in each album is sorted, until another sorting is selected on the album page. The direction also applies to subalbums.",
+        "label": "Default album sorting"
+      },
       "language_selector": {
         "placeholder": "Select language"
       },

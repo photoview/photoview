@@ -163,6 +163,10 @@
         "description": "Changer la langue du site pour cet utilisateur",
         "label": "Langue du site"
       },
+      "default_album_sorting": {
+        "description": "Comment les médias de chaque album sont triés, tant qu'un autre tri n'est pas choisi sur la page de l'album. Le sens du tri s'applique aussi aux sous-albums.",
+        "label": "Tri par défaut des albums"
+      },
       "language_selector": {
         "placeholder": "Choisir la langue"
       },

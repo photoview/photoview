@@ -252,17 +252,11 @@ func (r *mutationResolver) UserRemoveRootAlbum(ctx context.Context, userID int, 
 }
 
 // ChangeUserPreferences is the resolver for the changeUserPreferences field.
-func (r *mutationResolver) ChangeUserPreferences(ctx context.Context, language *string) (*models.UserPreferences, error) {
+func (r *mutationResolver) ChangeUserPreferences(ctx context.Context, language *string, defaultAlbumOrderBy *string, defaultAlbumOrderDirection *models.OrderDirection) (*models.UserPreferences, error) {
 	db := r.DB(ctx)
 	user := auth.UserFromContext(ctx)
 	if user == nil {
 		return nil, auth.ErrUnauthorized
-	}
-
-	var langTrans *models.LanguageTranslation = nil
-	if language != nil {
-		lng := models.LanguageTranslation(*language)
-		langTrans = &lng
 	}
 
 	var userPref models.UserPreferences
@@ -271,7 +265,18 @@ func (r *mutationResolver) ChangeUserPreferences(ctx context.Context, language *
 	}
 
 	userPref.UserID = user.ID
-	userPref.Language = langTrans
+
+	// Preferences that aren't part of the request keep their current value
+	if language != nil {
+		lng := models.LanguageTranslation(*language)
+		userPref.Language = &lng
+	}
+	if defaultAlbumOrderBy != nil {
+		userPref.DefaultAlbumOrderBy = defaultAlbumOrderBy
+	}
+	if defaultAlbumOrderDirection != nil {
+		userPref.DefaultAlbumOrderDirection = defaultAlbumOrderDirection
+	}
 
 	if err := db.Save(&userPref).Error; err != nil {
 		return nil, err

@@ -163,6 +163,10 @@
         "description": "Set sidens sprog specifikt for denne bruger",
         "label": "Sprog"
       },
+      "default_album_sorting": {
+        "description": "Hvordan medierne i hvert album sorteres, indtil en anden sortering vælges på albumsiden. Retningen gælder også for underalbum.",
+        "label": "Standardsortering af album"
+      },
       "language_selector": {
         "placeholder": "Vælg sprog"
       },

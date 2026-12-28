@@ -163,6 +163,10 @@
         "description": "變更此使用者的網站語言",
         "label": "網站語言"
       },
+      "default_album_sorting": {
+        "description": "在相簿頁面選擇其他排序方式之前，每個相簿中的媒體使用的排序方式。排序方向也適用於子相簿。",
+        "label": "相簿預設排序"
+      },
       "language_selector": {
         "placeholder": "選擇語言"
       },
