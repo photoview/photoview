@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net"
 	"sort"
 	"strings"
@@ -71,16 +72,29 @@ func AddClientIPToContext(ctx context.Context, remoteAddr string) context.Contex
 	return context.WithValue(ctx, clientIPCtxKey, host)
 }
 
-func loginThrottleKey(ctx context.Context, username string) string {
+// UserLoginIdentity identifies an existing account for throttling.
+// The user ID follows the database's own matching rules: spellings
+// that resolve to the same account share one record, while accounts
+// whose names differ only by case or trailing spaces (separate
+// accounts on a case-sensitive database) keep separate records, so
+// a success on one cannot clear the failures recorded for the other.
+func UserLoginIdentity(userID int) string {
+	return fmt.Sprintf("user:%d", userID)
+}
+
+// UnknownLoginIdentity identifies a submitted username that matches
+// no account. It is canonicalised so case and trailing-space
+// variants share one record, and prefixed so it can never collide
+// with an existing account's identity.
+func UnknownLoginIdentity(username string) string {
+	return "name:" + strings.ToLower(strings.TrimRight(username, " "))
+}
+
+func loginThrottleKey(ctx context.Context, identity string) string {
 	clientIP, _ := ctx.Value(clientIPCtxKey).(string)
-	// The username stored in the database is passed in when the
-	// account exists, so spellings the database treats as the same
-	// account (case, trailing spaces under a PAD SPACE collation)
-	// share one record. Canonicalising here as well keeps unknown
-	// usernames consistent, and hashing bounds the key size no
-	// matter how long the submitted username is.
-	canonical := strings.ToLower(strings.TrimRight(username, " "))
-	sum := sha256.Sum256([]byte(canonical + "\x00" + clientIP))
+	// Hashing bounds the key size no matter how long the submitted
+	// username is.
+	sum := sha256.Sum256([]byte(identity + "\x00" + clientIP))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -90,27 +104,27 @@ func loginThrottleKey(ctx context.Context, username string) string {
 // admitting another would exceed the free allowance. A reserved slot
 // must be settled with RecordLoginFailure, RecordLoginSuccess or
 // ReleaseLoginAttempt.
-func BeginLoginAttempt(ctx context.Context, username string) bool {
-	return beginLoginAttempt(loginThrottleKey(ctx, username), time.Now())
+func BeginLoginAttempt(ctx context.Context, identity string) bool {
+	return beginLoginAttempt(loginThrottleKey(ctx, identity), time.Now())
 }
 
 // ReleaseLoginAttempt gives back a reserved slot without counting a
 // failure, for attempts that could not be checked (for example a
 // database error rather than wrong credentials).
-func ReleaseLoginAttempt(ctx context.Context, username string) {
-	releaseLoginAttempt(loginThrottleKey(ctx, username))
+func ReleaseLoginAttempt(ctx context.Context, identity string) {
+	releaseLoginAttempt(loginThrottleKey(ctx, identity))
 }
 
 // RecordLoginFailure counts a failed sign-in attempt and starts or
 // extends the cooldown once the free allowance is used up.
-func RecordLoginFailure(ctx context.Context, username string) {
-	recordLoginFailure(loginThrottleKey(ctx, username), time.Now())
+func RecordLoginFailure(ctx context.Context, identity string) {
+	recordLoginFailure(loginThrottleKey(ctx, identity), time.Now())
 }
 
 // RecordLoginSuccess clears the failure record after a successful
 // sign-in.
-func RecordLoginSuccess(ctx context.Context, username string) {
-	recordLoginSuccess(loginThrottleKey(ctx, username))
+func RecordLoginSuccess(ctx context.Context, identity string) {
+	recordLoginSuccess(loginThrottleKey(ctx, identity))
 }
 
 func recordLoginSuccess(key string) {

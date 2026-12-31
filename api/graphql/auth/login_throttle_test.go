@@ -101,28 +101,52 @@ func TestLoginThrottleSuccessClearsFailures(t *testing.T) {
 	resetLoginThrottle()
 	ctx := AddClientIPToContext(context.Background(), "192.0.2.1:12345")
 
+	alice := UnknownLoginIdentity("Alice")
 	for i := 0; i < loginFreeFailures; i++ {
-		assert.True(t, BeginLoginAttempt(ctx, "Alice"))
-		RecordLoginFailure(ctx, "Alice")
+		assert.True(t, BeginLoginAttempt(ctx, alice))
+		RecordLoginFailure(ctx, alice)
 	}
-	// Username matching is case-insensitive and ignores trailing
-	// spaces, matching how the database finds the account.
-	assert.False(t, BeginLoginAttempt(ctx, "alice"))
-	assert.False(t, BeginLoginAttempt(ctx, "alice "))
+	// Unknown usernames are matched case-insensitively and ignore
+	// trailing spaces, so variants share one record.
+	assert.False(t, BeginLoginAttempt(ctx, UnknownLoginIdentity("alice")))
+	assert.False(t, BeginLoginAttempt(ctx, UnknownLoginIdentity("alice ")))
 
-	RecordLoginSuccess(ctx, "alice")
-	assert.True(t, BeginLoginAttempt(ctx, "Alice"))
-	ReleaseLoginAttempt(ctx, "Alice")
+	RecordLoginSuccess(ctx, UnknownLoginIdentity("alice"))
+	assert.True(t, BeginLoginAttempt(ctx, alice))
+	ReleaseLoginAttempt(ctx, alice)
 
 	// A different client address has its own record.
 	otherCtx := AddClientIPToContext(context.Background(), "192.0.2.2:12345")
 	for i := 0; i < loginFreeFailures; i++ {
-		assert.True(t, BeginLoginAttempt(otherCtx, "alice"))
-		RecordLoginFailure(otherCtx, "alice")
+		assert.True(t, BeginLoginAttempt(otherCtx, alice))
+		RecordLoginFailure(otherCtx, alice)
 	}
-	assert.False(t, BeginLoginAttempt(otherCtx, "alice"))
-	assert.True(t, BeginLoginAttempt(ctx, "alice"))
-	ReleaseLoginAttempt(ctx, "alice")
+	assert.False(t, BeginLoginAttempt(otherCtx, alice))
+	assert.True(t, BeginLoginAttempt(ctx, alice))
+	ReleaseLoginAttempt(ctx, alice)
+}
+
+func TestLoginThrottleCaseVariantAccountsStaySeparate(t *testing.T) {
+	resetLoginThrottle()
+	ctx := AddClientIPToContext(context.Background(), "192.0.2.1:12345")
+
+	// "Alice" and "alice" can be separate accounts on a
+	// case-sensitive database, so they are throttled by user ID.
+	upper, lower := UserLoginIdentity(1), UserLoginIdentity(2)
+	for i := 0; i < loginFreeFailures; i++ {
+		assert.True(t, BeginLoginAttempt(ctx, upper))
+		RecordLoginFailure(ctx, upper)
+	}
+	assert.False(t, BeginLoginAttempt(ctx, upper))
+
+	// Signing in to the other account must not clear the first
+	// account's failures or its cooldown.
+	assert.True(t, BeginLoginAttempt(ctx, lower))
+	RecordLoginSuccess(ctx, lower)
+	assert.False(t, BeginLoginAttempt(ctx, upper))
+
+	// An unknown username cannot collide with an account identity.
+	assert.NotEqual(t, UnknownLoginIdentity("user:1"), UserLoginIdentity(1))
 }
 
 func TestLoginThrottleTrackedPairsAreCapped(t *testing.T) {

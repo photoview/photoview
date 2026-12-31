@@ -24,18 +24,19 @@ import (
 func (r *mutationResolver) AuthorizeUser(ctx context.Context, username string, password string) (*models.AuthorizeResult, error) {
 	db := r.DB(ctx)
 
-	// Throttle by the stored username when the account exists, so
-	// spellings the database matches to the same account (different
-	// case, trailing spaces) share one failure record instead of
-	// each getting a fresh allowance. Unknown usernames are
-	// throttled by the submitted name.
-	throttleUsername := username
+	// Throttle an existing account by its user ID, so spellings
+	// the database matches to the same account (different case,
+	// trailing spaces) share one failure record instead of each
+	// getting a fresh allowance, while accounts whose names differ
+	// only by case stay separate. Unknown usernames are throttled
+	// by the submitted name.
+	throttleIdentity := auth.UnknownLoginIdentity(username)
 	var existingUser models.User
-	if err := db.Select("username").Where("username = ?", username).First(&existingUser).Error; err == nil {
-		throttleUsername = existingUser.Username
+	if err := db.Select("id").Where("username = ?", username).First(&existingUser).Error; err == nil {
+		throttleIdentity = auth.UserLoginIdentity(existingUser.ID)
 	}
 
-	if !auth.BeginLoginAttempt(ctx, throttleUsername) {
+	if !auth.BeginLoginAttempt(ctx, throttleIdentity) {
 		return &models.AuthorizeResult{
 			Success: false,
 			Status:  "too many failed sign-in attempts, please try again later",
@@ -45,9 +46,9 @@ func (r *mutationResolver) AuthorizeUser(ctx context.Context, username string, p
 	user, err := models.AuthorizeUser(db, username, password)
 	if err != nil {
 		if errors.Is(err, models.ErrorInvalidUserCredentials) {
-			auth.RecordLoginFailure(ctx, throttleUsername)
+			auth.RecordLoginFailure(ctx, throttleIdentity)
 		} else {
-			auth.ReleaseLoginAttempt(ctx, throttleUsername)
+			auth.ReleaseLoginAttempt(ctx, throttleIdentity)
 		}
 		return &models.AuthorizeResult{
 			Success: false,
@@ -55,7 +56,7 @@ func (r *mutationResolver) AuthorizeUser(ctx context.Context, username string, p
 		}, nil
 	}
 
-	auth.RecordLoginSuccess(ctx, throttleUsername)
+	auth.RecordLoginSuccess(ctx, throttleIdentity)
 
 	var token *models.AccessToken
 
