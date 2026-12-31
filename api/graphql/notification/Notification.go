@@ -73,11 +73,23 @@ func BroadcastNotification(notification *models.Notification) {
 		return
 	}
 
+	// The listeners are copied and the lock released before anything is sent.
+	// A listener whose client stopped reading leaves its one-message channel
+	// full, and waiting on it with the lock held kept DeregisterListener from
+	// removing it, which stopped every scan that broadcast afterwards (#1563).
 	notificationLock.Lock()
-	defer notificationLock.Unlock()
+	listeners := make([]*NotificationListener, len(notificationListeners))
+	copy(listeners, notificationListeners)
+	notificationLock.Unlock()
 
-	for _, listener := range notificationListeners {
-		listener.channel <- notification
+	for _, listener := range listeners {
+		select {
+		case listener.channel <- notification:
+		default:
+			// The message is dropped for a listener that is not reading, so
+			// one slow connection cannot hold up the scan; what that listener
+			// can take next is sent as usual.
+		}
 	}
 
 }
