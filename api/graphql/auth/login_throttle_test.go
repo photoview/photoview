@@ -261,3 +261,28 @@ func TestLoginThrottleCapRefusesWhenAllInCooldown(t *testing.T) {
 	loginThrottle.Unlock()
 	assert.LessOrEqual(t, tracked, loginMaxTracked)
 }
+
+func TestLoginThrottleUnknownFloodCannotBlockAccounts(t *testing.T) {
+	resetLoginThrottle()
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+
+	// Fill the unknown-username pool with pairs in an active
+	// cooldown, the cheapest flood there is: invented usernames
+	// never reach the password check.
+	for i := 0; i < loginMaxTrackedUnknown; i++ {
+		key := loginThrottleKey(context.Background(),
+			UnknownLoginIdentity(fmt.Sprintf("made-up-%d", i)))
+		for j := 0; j < loginFreeFailures; j++ {
+			assert.True(t, failAttempt(key, now))
+		}
+	}
+
+	// A further unknown username is refused, but an existing
+	// account's first attempt is still admitted.
+	unknownKey := loginThrottleKey(context.Background(),
+		UnknownLoginIdentity("one-more-made-up"))
+	assert.False(t, beginLoginAttempt(unknownKey, now))
+	accountKey := loginThrottleKey(context.Background(), UserLoginIdentity(1))
+	assert.True(t, beginLoginAttempt(accountKey, now))
+	releaseLoginAttempt(accountKey)
+}

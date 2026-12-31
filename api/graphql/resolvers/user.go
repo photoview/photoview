@@ -32,8 +32,18 @@ func (r *mutationResolver) AuthorizeUser(ctx context.Context, username string, p
 	// by the submitted name.
 	throttleIdentity := auth.UnknownLoginIdentity(username)
 	var existingUser models.User
-	if err := db.Select("id").Where("username = ?", username).First(&existingUser).Error; err == nil {
+	lookupErr := db.Select("id").Where("username = ?", username).First(&existingUser).Error
+	if lookupErr == nil {
 		throttleIdentity = auth.UserLoginIdentity(existingUser.ID)
+	} else if !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
+		// A failed lookup is not an unknown username. Throttling
+		// an existing account under the submitted name would let
+		// it skip its own cooldown, so stop before reserving an
+		// attempt instead.
+		return &models.AuthorizeResult{
+			Success: false,
+			Status:  lookupErr.Error(),
+		}, nil
 	}
 
 	if !auth.BeginLoginAttempt(ctx, throttleIdentity) {

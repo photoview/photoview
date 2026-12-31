@@ -36,6 +36,13 @@ import (
 // cannot evict a pair that is in cooldown. If every tracked pair is
 // protected that way, attempts for new pairs are refused until some
 // cooldowns expire instead of evicting an active one.
+//
+// Existing accounts and unknown usernames have separate caps, the
+// unknown one much smaller. Made-up usernames are cheap to invent,
+// so without that split one client could fill the whole map with
+// cooling-down unknown names and get real accounts refused before
+// their password is even checked. Filling the unknown pool only
+// refuses further unknown names.
 
 const (
 	// Number of consecutive failures allowed before a cooldown applies.
@@ -46,8 +53,12 @@ const (
 	loginMaxCooldown  = 5 * time.Minute
 	// Failures older than this no longer count towards the throttle.
 	loginFailureWindow = 15 * time.Minute
-	// Hard cap on tracked username/address pairs.
+	// Hard cap on tracked account/address pairs.
 	loginMaxTracked = 10000
+	// Hard cap on tracked unknown-username/address pairs, kept
+	// separate and smaller so invented usernames cannot use up
+	// the capacity real accounts need.
+	loginMaxTrackedUnknown = 2000
 )
 
 type loginAttempts struct {
@@ -95,9 +106,36 @@ func UnknownLoginIdentity(username string) string {
 func loginThrottleKey(ctx context.Context, identity string) string {
 	clientIP, _ := ctx.Value(clientIPCtxKey).(string)
 	// Hashing bounds the key size no matter how long the submitted
-	// username is.
+	// username is. The prefix keeps the pool (existing account or
+	// unknown username) readable from the key, so the two caps can
+	// be enforced separately.
 	sum := sha256.Sum256([]byte(identity + "\x00" + clientIP))
-	return hex.EncodeToString(sum[:])
+	if strings.HasPrefix(identity, "name:") {
+		return "n:" + hex.EncodeToString(sum[:])
+	}
+	return "u:" + hex.EncodeToString(sum[:])
+}
+
+// loginPoolCap returns the cap for the pool a key belongs to.
+// Unknown usernames (keys from UnknownLoginIdentity) get the
+// smaller pool; everything else is an existing account.
+func loginPoolCap(key string) (unknown bool, cap int) {
+	if strings.HasPrefix(key, "n:") {
+		return true, loginMaxTrackedUnknown
+	}
+	return false, loginMaxTracked
+}
+
+// loginPoolCount counts tracked pairs in one pool. Callers must
+// hold the lock.
+func loginPoolCount(unknown bool) int {
+	count := 0
+	for trackedKey := range loginThrottle.byKey {
+		if strings.HasPrefix(trackedKey, "n:") == unknown {
+			count++
+		}
+	}
+	return count
 }
 
 // BeginLoginAttempt reserves a slot for a sign-in attempt and reports
@@ -187,8 +225,9 @@ func beginLoginAttempt(key string, now time.Time) bool {
 	// an active cooldown or admitting it against a detached record.
 	attempts.inFlight++
 	if created {
-		pruneLoginThrottleLocked(now)
-		if len(loginThrottle.byKey) > loginMaxTracked {
+		unknown, cap := loginPoolCap(key)
+		pruneLoginThrottleLocked(now, unknown)
+		if len(loginThrottle.byKey) > cap && loginPoolCount(unknown) > cap {
 			delete(loginThrottle.byKey, key)
 			return false
 		}
@@ -231,35 +270,46 @@ func recordLoginFailure(key string, now time.Time) {
 		attempts.blockedUntil = now.Add(cooldown)
 	}
 	if created {
-		pruneLoginThrottleLocked(now)
+		unknown, _ := loginPoolCap(key)
+		pruneLoginThrottleLocked(now, unknown)
 	}
 }
 
-// pruneLoginThrottleLocked enforces the cap on tracked pairs. Expired
-// records go first; if that is not enough, records with the fewest
-// failures (oldest first among equals) are dropped in a batch so
-// this does not run on every new pair. Evicting fewest-failure
-// records first means a flood of single-failure usernames cannot
-// push out a pair that is in cooldown.
+// pruneLoginThrottleLocked enforces one pool's cap on tracked
+// pairs. Expired records go first; if that is not enough, records
+// with the fewest failures (oldest first among equals) are dropped
+// in a batch so this does not run on every new pair. Evicting
+// fewest-failure records first means a flood of single-failure
+// usernames cannot push out a pair that is in cooldown. Only
+// records in the same pool are counted or dropped, so a flood of
+// unknown usernames never evicts or blocks an existing account.
 //
 // A record is protected, and never evicted, while an attempt for it
 // is in flight or its cooldown is still running. If no safe
-// evictions remain the map is left over the cap: beginLoginAttempt
+// evictions remain the pool is left over its cap: beginLoginAttempt
 // then refuses the new pair, and a failure recorded without a
 // reservation is kept until protected records expire, since
 // dropping an active cooldown would reopen guessing against it.
 // Callers must hold the lock.
-func pruneLoginThrottleLocked(now time.Time) {
-	if len(loginThrottle.byKey) <= loginMaxTracked {
+func pruneLoginThrottleLocked(now time.Time, unknown bool) {
+	cap := loginMaxTracked
+	if unknown {
+		cap = loginMaxTrackedUnknown
+	}
+	if len(loginThrottle.byKey) <= cap || loginPoolCount(unknown) <= cap {
 		return
 	}
 	for trackedKey, attempts := range loginThrottle.byKey {
+		if strings.HasPrefix(trackedKey, "n:") != unknown {
+			continue
+		}
 		if attempts.inFlight == 0 && !now.Before(attempts.blockedUntil) &&
 			now.Sub(attempts.lastFailure) > loginFailureWindow {
 			delete(loginThrottle.byKey, trackedKey)
 		}
 	}
-	if len(loginThrottle.byKey) <= loginMaxTracked {
+	poolCount := loginPoolCount(unknown)
+	if poolCount <= cap {
 		return
 	}
 
@@ -268,8 +318,11 @@ func pruneLoginThrottleLocked(now time.Time) {
 		failures    int
 		lastFailure time.Time
 	}
-	entries := make([]entry, 0, len(loginThrottle.byKey))
+	entries := make([]entry, 0, poolCount)
 	for trackedKey, attempts := range loginThrottle.byKey {
+		if strings.HasPrefix(trackedKey, "n:") != unknown {
+			continue
+		}
 		if attempts.inFlight == 0 && !now.Before(attempts.blockedUntil) {
 			entries = append(entries, entry{trackedKey, attempts.failures, attempts.lastFailure})
 		}
@@ -280,11 +333,12 @@ func pruneLoginThrottleLocked(now time.Time) {
 		}
 		return entries[i].lastFailure.Before(entries[j].lastFailure)
 	})
-	target := loginMaxTracked - loginMaxTracked/10
+	target := cap - cap/10
 	for _, e := range entries {
-		if len(loginThrottle.byKey) <= target {
+		if poolCount <= target {
 			break
 		}
 		delete(loginThrottle.byKey, e.key)
+		poolCount--
 	}
 }
