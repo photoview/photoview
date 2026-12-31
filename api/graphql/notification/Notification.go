@@ -77,7 +77,11 @@ func BroadcastNotification(notification *models.Notification) {
 	defer notificationLock.Unlock()
 
 	for _, listener := range notificationListeners {
-		listener.channel <- notification
+		select {
+		case listener.channel <- notification:
+		default:
+			// Skip this update so a slow listener can't block scans or other listeners.
+		}
 	}
 
 }
