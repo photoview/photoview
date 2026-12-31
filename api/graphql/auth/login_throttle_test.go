@@ -226,3 +226,38 @@ func TestLoginThrottleCapRefusesWhenAllInFlight(t *testing.T) {
 	releaseLoginAttempt("user-0")
 	assert.True(t, beginLoginAttempt("one-too-many", now))
 }
+
+func TestLoginThrottleCapRefusesWhenAllInCooldown(t *testing.T) {
+	resetLoginThrottle()
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+
+	// Saturate the cap with pairs whose cooldown is still running.
+	for i := 0; i < loginMaxTracked; i++ {
+		key := fmt.Sprintf("user-%d", i)
+		for j := 0; j < loginFreeFailures; j++ {
+			assert.True(t, failAttempt(key, now))
+		}
+	}
+
+	// No record may be evicted to make room, so a new pair is
+	// refused and every active cooldown stays intact.
+	assert.False(t, beginLoginAttempt("one-too-many", now))
+
+	loginThrottle.Lock()
+	tracked := len(loginThrottle.byKey)
+	loginThrottle.Unlock()
+	assert.Equal(t, loginMaxTracked, tracked)
+	assert.False(t, beginLoginAttempt("user-0", now))
+	assert.False(t, beginLoginAttempt(fmt.Sprintf("user-%d", loginMaxTracked-1), now))
+
+	// Once the cooldowns expire, their records can be evicted and
+	// new pairs are admitted again.
+	later := now.Add(loginBaseCooldown)
+	assert.True(t, beginLoginAttempt("one-too-many", later))
+	releaseLoginAttempt("one-too-many")
+
+	loginThrottle.Lock()
+	tracked = len(loginThrottle.byKey)
+	loginThrottle.Unlock()
+	assert.LessOrEqual(t, tracked, loginMaxTracked)
+}

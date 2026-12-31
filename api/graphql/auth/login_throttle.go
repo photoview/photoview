@@ -31,9 +31,11 @@ import (
 // is acceptable for a throttle and avoids writing to the database on
 // every failed attempt. The number of tracked pairs is capped; when
 // the cap is reached the records with the fewest failures are
-// dropped first, so a flood of new usernames cannot evict a pair
-// that is in cooldown, and attempts with many different usernames
-// cannot grow the map without bound.
+// dropped first. A record with an attempt in flight or a cooldown
+// still running is never dropped, so a flood of new usernames
+// cannot evict a pair that is in cooldown. If every tracked pair is
+// protected that way, attempts for new pairs are refused until some
+// cooldowns expire instead of evicting an active one.
 
 const (
 	// Number of consecutive failures allowed before a cooldown applies.
@@ -179,9 +181,10 @@ func beginLoginAttempt(key string, now time.Time) bool {
 	}
 
 	// Reserve the slot before pruning, so the new record is not
-	// itself an eviction candidate. If every other record is in
-	// flight and the cap still cannot be met, refuse the attempt
-	// rather than admitting it against a detached record.
+	// itself an eviction candidate. If every other record is
+	// protected (in flight or in an active cooldown) and the cap
+	// still cannot be met, refuse the attempt rather than evicting
+	// an active cooldown or admitting it against a detached record.
 	attempts.inFlight++
 	if created {
 		pruneLoginThrottleLocked(now)
@@ -237,15 +240,22 @@ func recordLoginFailure(key string, now time.Time) {
 // failures (oldest first among equals) are dropped in a batch so
 // this does not run on every new pair. Evicting fewest-failure
 // records first means a flood of single-failure usernames cannot
-// push out a pair that is in cooldown. Records with attempts in
-// flight are never evicted.
+// push out a pair that is in cooldown.
+//
+// A record is protected, and never evicted, while an attempt for it
+// is in flight or its cooldown is still running. If no safe
+// evictions remain the map is left over the cap: beginLoginAttempt
+// then refuses the new pair, and a failure recorded without a
+// reservation is kept until protected records expire, since
+// dropping an active cooldown would reopen guessing against it.
 // Callers must hold the lock.
 func pruneLoginThrottleLocked(now time.Time) {
 	if len(loginThrottle.byKey) <= loginMaxTracked {
 		return
 	}
 	for trackedKey, attempts := range loginThrottle.byKey {
-		if attempts.inFlight == 0 && now.Sub(attempts.lastFailure) > loginFailureWindow {
+		if attempts.inFlight == 0 && !now.Before(attempts.blockedUntil) &&
+			now.Sub(attempts.lastFailure) > loginFailureWindow {
 			delete(loginThrottle.byKey, trackedKey)
 		}
 	}
@@ -260,7 +270,7 @@ func pruneLoginThrottleLocked(now time.Time) {
 	}
 	entries := make([]entry, 0, len(loginThrottle.byKey))
 	for trackedKey, attempts := range loginThrottle.byKey {
-		if attempts.inFlight == 0 {
+		if attempts.inFlight == 0 && !now.Before(attempts.blockedUntil) {
 			entries = append(entries, entry{trackedKey, attempts.failures, attempts.lastFailure})
 		}
 	}
