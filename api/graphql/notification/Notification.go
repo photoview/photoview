@@ -1,6 +1,7 @@
 package notification
 
 import (
+	"context"
 	"errors"
 	"log"
 	"sync"
@@ -14,14 +15,16 @@ type NotificationListener struct {
 	listenerID int
 	user       models.User
 	channel    NotificationChannel
+	done       <-chan struct{}
 }
 
-func NewListener(user models.User, channel NotificationChannel) *NotificationListener {
+func NewListener(ctx context.Context, user models.User, channel NotificationChannel) *NotificationListener {
 	nextNotificationId++
 	return &NotificationListener{
 		listenerID: nextNotificationId,
 		user:       user,
 		channel:    channel,
+		done:       ctx.Done(),
 	}
 }
 
@@ -29,13 +32,15 @@ var notificationListeners []*NotificationListener = make([]*NotificationListener
 var nextNotificationId = 0
 var notificationLock = &sync.Mutex{}
 
-func RegisterListener(user *models.User, channel NotificationChannel) int {
+// RegisterListener sends notifications to the channel until the listener is
+// deregistered or ctx is done.
+func RegisterListener(ctx context.Context, user *models.User, channel NotificationChannel) int {
 	log.Println("Registering notification listener")
 
 	notificationLock.Lock()
 	defer notificationLock.Unlock()
 
-	notificationListeners = append(notificationListeners, NewListener(*user, channel))
+	notificationListeners = append(notificationListeners, NewListener(ctx, *user, channel))
 	return nextNotificationId
 }
 
@@ -77,7 +82,11 @@ func BroadcastNotification(notification *models.Notification) {
 	defer notificationLock.Unlock()
 
 	for _, listener := range notificationListeners {
-		listener.channel <- notification
+		select {
+		case listener.channel <- notification:
+		case <-listener.done:
+			// Nobody reads the channel anymore, and waiting here would keep the lock
+		}
 	}
 
 }
