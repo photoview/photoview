@@ -6,6 +6,7 @@ import client from '../../apolloClient'
 import { authToken, saveTokenCookie } from '../../helpers/authentication'
 import Routes, { LogoutPage } from './Routes'
 import {
+  act,
   render,
   screen,
   waitForElementToBeRemoved,
@@ -53,6 +54,7 @@ describe('logout page', () => {
 
   afterEach(() => {
     globalThis.fetch = originalFetch
+    vi.useRealTimers()
   })
 
   const renderLogout = () =>
@@ -84,6 +86,23 @@ describe('logout page', () => {
     expect(await screen.findByText('front page')).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(tokenDuringRequest).toBe('MOCK_TOKEN')
+    expect(authToken()).toBeUndefined()
+  })
+
+  test('clears the token cookie when the server does not answer', async () => {
+    vi.useFakeTimers()
+    globalThis.fetch = vi.fn(() => new Promise<Response>(() => undefined))
+    saveTokenCookie('MOCK_TOKEN')
+
+    renderLogout()
+    expect(authToken()).toBe('MOCK_TOKEN')
+
+    await act(async () => {
+      vi.advanceTimersByTime(5000)
+      await Promise.resolve()
+    })
+
+    expect(screen.getByText('front page')).toBeInTheDocument()
     expect(authToken()).toBeUndefined()
   })
 

@@ -154,6 +154,8 @@ const LOGOUT_MUTATION = gql`
   }
 `
 
+const LOGOUT_TIMEOUT_MS = 5000
+
 export const LogoutPage = () => {
   const navigate = useNavigate()
   const [logout] = useMutation<logout>(LOGOUT_MUTATION)
@@ -169,8 +171,12 @@ export const LogoutPage = () => {
       return
     }
 
-    // The request needs the cookie, so clear it afterwards, also on failure
-    logout().then(finish, finish)
+    // The request needs the cookie, so clear it afterwards, also when the
+    // request fails or the server does not answer in time
+    const timeout = new Promise(resolve =>
+      setTimeout(resolve, LOGOUT_TIMEOUT_MS)
+    )
+    Promise.race([logout(), timeout]).then(finish, finish)
   }, [])
 
   return null
