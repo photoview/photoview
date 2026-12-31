@@ -106,7 +106,7 @@ const linkError = onError(({ graphQLErrors, networkError }) => {
     clearTokenCookie()
 
     const errors =
-      ((networkError as ServerError)?.result.errors as Error[]) || []
+      ((networkError as ServerError).result?.errors as Error[]) || []
 
     if (errors.length == 1) {
       errorMessages.push({

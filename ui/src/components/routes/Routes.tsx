@@ -1,8 +1,8 @@
-import React from 'react'
+import React, { useEffect } from 'react'
+import { gql, useMutation } from '@apollo/client'
 import {
   Navigate,
   useNavigate,
-  NavigateFunction,
   Outlet,
   useRoutes,
 } from 'react-router-dom'
@@ -12,6 +12,7 @@ import { authToken, clearTokenCookie } from '../../helpers/authentication'
 import { TFunction, useTranslation } from 'react-i18next'
 import Loader from '../../primitives/Loader'
 import AuthorizedRoute from './AuthorizedRoute'
+import { logout } from './__generated__/logout'
 
 const AlbumsPage = React.lazy(
   () => import('../../Pages/AllAlbumsPage/AlbumsPage')
@@ -51,7 +52,6 @@ const PersonPage = React.lazy(() =>
 
 const Routes = () => {
   const { t } = useTranslation()
-  const navigate = useNavigate()
 
   const authorized = (element: React.ReactNode) => (
     <AuthorizedRoute>{element}</AuthorizedRoute>
@@ -68,7 +68,7 @@ const Routes = () => {
     },
     {
       path: '/logout',
-      element: <LogoutPage navigate={navigate} />,
+      element: <LogoutPage />,
     },
     {
       path: '/initialSetup',
@@ -148,9 +148,31 @@ export const NotFoundPage = ({ t }: { t: TFunction }) => {
   return <div>{t('routes.page_not_found', 'Page not found')}</div>
 }
 
-const LogoutPage = ({ navigate }: { navigate: NavigateFunction }) => {
-  clearTokenCookie()
-  navigate('/')
+const LOGOUT_MUTATION = gql`
+  mutation logout {
+    logout
+  }
+`
+
+export const LogoutPage = () => {
+  const navigate = useNavigate()
+  const [logout] = useMutation<logout>(LOGOUT_MUTATION)
+
+  useEffect(() => {
+    const finish = () => {
+      clearTokenCookie()
+      navigate('/')
+    }
+
+    if (!authToken()) {
+      finish()
+      return
+    }
+
+    // The request needs the cookie, so clear it afterwards, also on failure
+    logout().then(finish, finish)
+  }, [])
+
   return null
 }
 

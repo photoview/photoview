@@ -62,6 +62,9 @@ extend type Mutation {
   "Authorizes a user and returns a token used to identify the new session"
   authorizeUser(username: String!, password: String!): AuthorizeResult!
 
+  "Ends the current session, its access token can not be used afterwards"
+  logout: Boolean! @isAuthorized
+
   "Registers the initial user, can only be called if initialSetup from SiteInfo is true"
   initialSetupWizard(
     username: String!
@@ -69,7 +72,10 @@ extend type Mutation {
     rootPath: String!
   ): AuthorizeResult
 
-  "Update a user, fields left as `null` will not be changed"
+  """
+  Update a user, fields left as `null` will not be changed.
+  Changing the password ends all sessions of the user.
+  """
   updateUser(
     id: ID!
     username: String

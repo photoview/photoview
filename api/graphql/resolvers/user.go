@@ -53,6 +53,20 @@ func (r *mutationResolver) AuthorizeUser(ctx context.Context, username string, p
 	}, nil
 }
 
+// Logout is the resolver for the logout field.
+func (r *mutationResolver) Logout(ctx context.Context) (bool, error) {
+	token, ok := auth.AccessTokenFromContext(ctx)
+	if !ok {
+		return false, auth.ErrUnauthorized
+	}
+
+	if err := r.DB(ctx).Where("value = ?", token).Delete(&models.AccessToken{}).Error; err != nil {
+		return false, fmt.Errorf("failed to delete access token: %w", err)
+	}
+
+	return true, nil
+}
+
 // InitialSetupWizard is the resolver for the initialSetupWizard field.
 func (r *mutationResolver) InitialSetupWizard(ctx context.Context, username string, password string, rootPath string) (*models.AuthorizeResult, error) {
 	db := r.DB(ctx)
@@ -137,8 +151,21 @@ func (r *mutationResolver) UpdateUser(ctx context.Context, id int, username *str
 		user.Admin = *admin
 	}
 
-	if err := db.Save(&user).Error; err != nil {
-		return nil, fmt.Errorf("failed to update user: %w", err)
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(&user).Error; err != nil {
+			return fmt.Errorf("failed to update user: %w", err)
+		}
+
+		if password != nil {
+			if err := tx.Where("user_id = ?", user.ID).Delete(&models.AccessToken{}).Error; err != nil {
+				return fmt.Errorf("failed to delete access tokens: %w", err)
+			}
+		}
+
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	return &user, nil

@@ -22,6 +22,7 @@ const INTERNAL_SERVER_ERROR = "internal server error"
 // A private key for context that only this package can access. This is important
 // to prevent collisions between different context uses
 var userCtxKey = &contextKey{"user"}
+var accessTokenCtxKey = &contextKey{"accessToken"}
 
 type contextKey struct {
 	name string
@@ -57,6 +58,7 @@ func Middleware(db *gorm.DB) func(http.Handler) http.Handler {
 
 				// put it in context
 				ctx := AddUserToContext(r.Context(), user)
+				ctx = AddAccessTokenToContext(ctx, tokenCookie.Value)
 
 				// and call the next with our new context
 				r = r.WithContext(ctx)
@@ -71,6 +73,17 @@ func Middleware(db *gorm.DB) func(http.Handler) http.Handler {
 
 func AddUserToContext(ctx context.Context, user *models.User) context.Context {
 	return context.WithValue(ctx, userCtxKey, user)
+}
+
+// AddAccessTokenToContext stores the token that authenticated the request.
+func AddAccessTokenToContext(ctx context.Context, token string) context.Context {
+	return context.WithValue(ctx, accessTokenCtxKey, token)
+}
+
+// AccessTokenFromContext returns the token that authenticated the request, if any.
+func AccessTokenFromContext(ctx context.Context) (string, bool) {
+	token, ok := ctx.Value(accessTokenCtxKey).(string)
+	return token, ok
 }
 
 func TokenFromBearer(bearer *string) (*string, error) {
@@ -122,7 +135,8 @@ func AuthWebsocketInit() func(context.Context, transport.InitPayload) (context.C
 		}
 
 		// put it in context
-		userCtx := context.WithValue(ctx, userCtxKey, user)
+		userCtx := AddUserToContext(ctx, user)
+		userCtx = AddAccessTokenToContext(userCtx, *token)
 
 		// and return it so the resolvers can see it
 		// Return nil for the InitPayload acknowledgment (no custom ack payload needed)

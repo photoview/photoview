@@ -209,6 +209,10 @@ func TestMiddleware(t *testing.T) {
 				retrievedUser := auth.UserFromContext(capturedContext)
 				assert.NotNil(t, retrievedUser)
 				assert.Equal(t, user.ID, retrievedUser.ID)
+
+				retrievedToken, ok := auth.AccessTokenFromContext(capturedContext)
+				assert.True(t, ok)
+				assert.Equal(t, token.Value, retrievedToken)
 			} else if recorder.Code == 200 {
 				// Handler was called, verify no user in context
 				retrievedUser := auth.UserFromContext(capturedContext)
