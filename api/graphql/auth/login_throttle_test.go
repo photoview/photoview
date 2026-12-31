@@ -130,15 +130,75 @@ func TestLoginThrottleTrackedPairsAreCapped(t *testing.T) {
 	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
 
 	// Far more distinct pairs than the cap, including very long
-	// usernames; the map must stay bounded either way.
+	// usernames; the map must stay bounded either way. All attempts
+	// share one timestamp so the records stay inside the failure
+	// window and only capacity eviction can bound the map.
 	for i := 0; i < loginMaxTracked+2000; i++ {
 		key := loginThrottleKey(context.Background(),
 			fmt.Sprintf("user-%d-%s", i, strings.Repeat("x", 500)))
-		assert.True(t, failAttempt(key, now.Add(time.Duration(i)*time.Second)))
+		assert.True(t, failAttempt(key, now))
 	}
 
 	loginThrottle.Lock()
 	tracked := len(loginThrottle.byKey)
 	loginThrottle.Unlock()
 	assert.LessOrEqual(t, tracked, loginMaxTracked)
+}
+
+func TestLoginThrottleSuccessKeepsOtherReservations(t *testing.T) {
+	resetLoginThrottle()
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	key := "alice\x00192.0.2.1"
+
+	// Two attempts in flight; one succeeds.
+	assert.True(t, beginLoginAttempt(key, now))
+	assert.True(t, beginLoginAttempt(key, now))
+	recordLoginSuccess(key)
+
+	// The other reservation still counts, so only the remaining
+	// free allowance may start.
+	for i := 0; i < loginFreeFailures-1; i++ {
+		assert.True(t, beginLoginAttempt(key, now))
+	}
+	assert.False(t, beginLoginAttempt(key, now))
+}
+
+func TestLoginThrottleCooldownSurvivesUsernameFlood(t *testing.T) {
+	resetLoginThrottle()
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	key := "alice\x00192.0.2.1"
+
+	for i := 0; i < loginFreeFailures; i++ {
+		assert.True(t, failAttempt(key, now))
+	}
+	assert.False(t, beginLoginAttempt(key, now))
+
+	// A flood of distinct single-failure usernames past the cap,
+	// all inside the cooldown, must not evict the throttled pair.
+	for i := 0; i < loginMaxTracked+2000; i++ {
+		floodKey := fmt.Sprintf("flood-%d\x00192.0.2.1", i)
+		assert.True(t, failAttempt(floodKey, now))
+	}
+	assert.False(t, beginLoginAttempt(key, now))
+}
+
+func TestLoginThrottleCapRefusesWhenAllInFlight(t *testing.T) {
+	resetLoginThrottle()
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+
+	for i := 0; i < loginMaxTracked; i++ {
+		assert.True(t, beginLoginAttempt(fmt.Sprintf("user-%d", i), now))
+	}
+	// Nothing can be evicted, so a new pair is refused rather
+	// than admitted against a record pruning would remove.
+	assert.False(t, beginLoginAttempt("one-too-many", now))
+
+	loginThrottle.Lock()
+	tracked := len(loginThrottle.byKey)
+	loginThrottle.Unlock()
+	assert.Equal(t, loginMaxTracked, tracked)
+
+	// Once a slot settles, new pairs are admitted again.
+	releaseLoginAttempt("user-0")
+	assert.True(t, beginLoginAttempt("one-too-many", now))
 }

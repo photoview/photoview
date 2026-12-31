@@ -29,8 +29,10 @@ import (
 // The state is kept in memory: restarting the server resets it, which
 // is acceptable for a throttle and avoids writing to the database on
 // every failed attempt. The number of tracked pairs is capped; when
-// the cap is reached the oldest records are dropped, so attempts
-// with many different usernames cannot grow the map without bound.
+// the cap is reached the records with the fewest failures are
+// dropped first, so a flood of new usernames cannot evict a pair
+// that is in cooldown, and attempts with many different usernames
+// cannot grow the map without bound.
 
 const (
 	// Number of consecutive failures allowed before a cooldown applies.
@@ -108,9 +110,29 @@ func RecordLoginFailure(ctx context.Context, username string) {
 // RecordLoginSuccess clears the failure record after a successful
 // sign-in.
 func RecordLoginSuccess(ctx context.Context, username string) {
+	recordLoginSuccess(loginThrottleKey(ctx, username))
+}
+
+func recordLoginSuccess(key string) {
 	loginThrottle.Lock()
 	defer loginThrottle.Unlock()
-	delete(loginThrottle.byKey, loginThrottleKey(ctx, username))
+
+	attempts, ok := loginThrottle.byKey[key]
+	if !ok {
+		return
+	}
+	// Settle only this attempt's reservation. Other attempts for
+	// the same pair may still be in flight, and their reservations
+	// must keep counting until they settle themselves.
+	if attempts.inFlight > 0 {
+		attempts.inFlight--
+	}
+	if attempts.inFlight == 0 {
+		delete(loginThrottle.byKey, key)
+		return
+	}
+	attempts.failures = 0
+	attempts.blockedUntil = time.Time{}
 }
 
 func beginLoginAttempt(key string, now time.Time) bool {
@@ -122,10 +144,11 @@ func beginLoginAttempt(key string, now time.Time) bool {
 		delete(loginThrottle.byKey, key)
 		ok = false
 	}
+	created := false
 	if !ok {
 		attempts = &loginAttempts{lastFailure: now}
 		loginThrottle.byKey[key] = attempts
-		pruneLoginThrottleLocked(now)
+		created = true
 	}
 
 	if now.Before(attempts.blockedUntil) {
@@ -141,7 +164,18 @@ func beginLoginAttempt(key string, now time.Time) bool {
 		return false
 	}
 
+	// Reserve the slot before pruning, so the new record is not
+	// itself an eviction candidate. If every other record is in
+	// flight and the cap still cannot be met, refuse the attempt
+	// rather than admitting it against a detached record.
 	attempts.inFlight++
+	if created {
+		pruneLoginThrottleLocked(now)
+		if len(loginThrottle.byKey) > loginMaxTracked {
+			delete(loginThrottle.byKey, key)
+			return false
+		}
+	}
 	return true
 }
 
@@ -159,10 +193,11 @@ func recordLoginFailure(key string, now time.Time) {
 	defer loginThrottle.Unlock()
 
 	attempts, ok := loginThrottle.byKey[key]
+	created := false
 	if !ok || (attempts.inFlight == 0 && now.Sub(attempts.lastFailure) > loginFailureWindow) {
 		attempts = &loginAttempts{}
 		loginThrottle.byKey[key] = attempts
-		pruneLoginThrottleLocked(now)
+		created = true
 	}
 	if attempts.inFlight > 0 {
 		attempts.inFlight--
@@ -178,11 +213,18 @@ func recordLoginFailure(key string, now time.Time) {
 		}
 		attempts.blockedUntil = now.Add(cooldown)
 	}
+	if created {
+		pruneLoginThrottleLocked(now)
+	}
 }
 
 // pruneLoginThrottleLocked enforces the cap on tracked pairs. Expired
-// records go first; if that is not enough, the oldest records are
-// dropped in a batch so this does not run on every new pair.
+// records go first; if that is not enough, records with the fewest
+// failures (oldest first among equals) are dropped in a batch so
+// this does not run on every new pair. Evicting fewest-failure
+// records first means a flood of single-failure usernames cannot
+// push out a pair that is in cooldown. Records with attempts in
+// flight are never evicted.
 // Callers must hold the lock.
 func pruneLoginThrottleLocked(now time.Time) {
 	if len(loginThrottle.byKey) <= loginMaxTracked {
@@ -199,15 +241,19 @@ func pruneLoginThrottleLocked(now time.Time) {
 
 	type entry struct {
 		key         string
+		failures    int
 		lastFailure time.Time
 	}
 	entries := make([]entry, 0, len(loginThrottle.byKey))
 	for trackedKey, attempts := range loginThrottle.byKey {
 		if attempts.inFlight == 0 {
-			entries = append(entries, entry{trackedKey, attempts.lastFailure})
+			entries = append(entries, entry{trackedKey, attempts.failures, attempts.lastFailure})
 		}
 	}
 	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].failures != entries[j].failures {
+			return entries[i].failures < entries[j].failures
+		}
 		return entries[i].lastFailure.Before(entries[j].lastFailure)
 	})
 	target := loginMaxTracked - loginMaxTracked/10
