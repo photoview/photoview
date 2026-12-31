@@ -22,18 +22,32 @@ import (
 
 // AuthorizeUser is the resolver for the authorizeUser field.
 func (r *mutationResolver) AuthorizeUser(ctx context.Context, username string, password string) (*models.AuthorizeResult, error) {
-	if !auth.LoginAttemptAllowed(ctx, username) {
+	db := r.DB(ctx)
+
+	// Throttle by the stored username when the account exists, so
+	// spellings the database matches to the same account (different
+	// case, trailing spaces) share one failure record instead of
+	// each getting a fresh allowance. Unknown usernames are
+	// throttled by the submitted name.
+	throttleUsername := username
+	var existingUser models.User
+	if err := db.Select("username").Where("username = ?", username).First(&existingUser).Error; err == nil {
+		throttleUsername = existingUser.Username
+	}
+
+	if !auth.BeginLoginAttempt(ctx, throttleUsername) {
 		return &models.AuthorizeResult{
 			Success: false,
 			Status:  "too many failed sign-in attempts, please try again later",
 		}, nil
 	}
 
-	db := r.DB(ctx)
 	user, err := models.AuthorizeUser(db, username, password)
 	if err != nil {
 		if errors.Is(err, models.ErrorInvalidUserCredentials) {
-			auth.RecordLoginFailure(ctx, username)
+			auth.RecordLoginFailure(ctx, throttleUsername)
+		} else {
+			auth.ReleaseLoginAttempt(ctx, throttleUsername)
 		}
 		return &models.AuthorizeResult{
 			Success: false,
@@ -41,7 +55,7 @@ func (r *mutationResolver) AuthorizeUser(ctx context.Context, username string, p
 		}, nil
 	}
 
-	auth.RecordLoginSuccess(ctx, username)
+	auth.RecordLoginSuccess(ctx, throttleUsername)
 
 	var token *models.AccessToken
 

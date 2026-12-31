@@ -2,7 +2,10 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"net"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -17,9 +20,17 @@ import (
 // mistyped their password a few times is only delayed briefly.
 // A successful sign-in clears the record.
 //
+// Attempts reserve a slot before the password is checked, so a burst
+// of concurrent guesses cannot all slip in before the first failure
+// is recorded. Every reservation must be settled by recording a
+// failure, a success, or releasing it when the attempt could not be
+// checked at all.
+//
 // The state is kept in memory: restarting the server resets it, which
 // is acceptable for a throttle and avoids writing to the database on
-// every failed attempt.
+// every failed attempt. The number of tracked pairs is capped; when
+// the cap is reached the oldest records are dropped, so attempts
+// with many different usernames cannot grow the map without bound.
 
 const (
 	// Number of consecutive failures allowed before a cooldown applies.
@@ -30,14 +41,13 @@ const (
 	loginMaxCooldown  = 5 * time.Minute
 	// Failures older than this no longer count towards the throttle.
 	loginFailureWindow = 15 * time.Minute
-	// Above this many tracked pairs, expired records are pruned so
-	// that attempts with many different usernames cannot grow the
-	// map without bound.
+	// Hard cap on tracked username/address pairs.
 	loginMaxTracked = 10000
 )
 
 type loginAttempts struct {
 	failures     int
+	inFlight     int
 	lastFailure  time.Time
 	blockedUntil time.Time
 }
@@ -61,14 +71,32 @@ func AddClientIPToContext(ctx context.Context, remoteAddr string) context.Contex
 
 func loginThrottleKey(ctx context.Context, username string) string {
 	clientIP, _ := ctx.Value(clientIPCtxKey).(string)
-	return strings.ToLower(username) + "\x00" + clientIP
+	// The username stored in the database is passed in when the
+	// account exists, so spellings the database treats as the same
+	// account (case, trailing spaces under a PAD SPACE collation)
+	// share one record. Canonicalising here as well keeps unknown
+	// usernames consistent, and hashing bounds the key size no
+	// matter how long the submitted username is.
+	canonical := strings.ToLower(strings.TrimRight(username, " "))
+	sum := sha256.Sum256([]byte(canonical + "\x00" + clientIP))
+	return hex.EncodeToString(sum[:])
 }
 
-// LoginAttemptAllowed reports whether a sign-in attempt for the given
-// username may proceed, or is still in a cooldown after repeated
-// failures.
-func LoginAttemptAllowed(ctx context.Context, username string) bool {
-	return loginAttemptAllowed(loginThrottleKey(ctx, username), time.Now())
+// BeginLoginAttempt reserves a slot for a sign-in attempt and reports
+// whether it may proceed. It returns false while the pair is in a
+// cooldown, and also when enough attempts are already in flight that
+// admitting another would exceed the free allowance. A reserved slot
+// must be settled with RecordLoginFailure, RecordLoginSuccess or
+// ReleaseLoginAttempt.
+func BeginLoginAttempt(ctx context.Context, username string) bool {
+	return beginLoginAttempt(loginThrottleKey(ctx, username), time.Now())
+}
+
+// ReleaseLoginAttempt gives back a reserved slot without counting a
+// failure, for attempts that could not be checked (for example a
+// database error rather than wrong credentials).
+func ReleaseLoginAttempt(ctx context.Context, username string) {
+	releaseLoginAttempt(loginThrottleKey(ctx, username))
 }
 
 // RecordLoginFailure counts a failed sign-in attempt and starts or
@@ -85,37 +113,59 @@ func RecordLoginSuccess(ctx context.Context, username string) {
 	delete(loginThrottle.byKey, loginThrottleKey(ctx, username))
 }
 
-func loginAttemptAllowed(key string, now time.Time) bool {
+func beginLoginAttempt(key string, now time.Time) bool {
 	loginThrottle.Lock()
 	defer loginThrottle.Unlock()
 
 	attempts, ok := loginThrottle.byKey[key]
-	if !ok {
-		return true
-	}
-	if now.Sub(attempts.lastFailure) > loginFailureWindow {
+	if ok && attempts.inFlight == 0 && now.Sub(attempts.lastFailure) > loginFailureWindow {
 		delete(loginThrottle.byKey, key)
-		return true
+		ok = false
 	}
-	return !now.Before(attempts.blockedUntil)
+	if !ok {
+		attempts = &loginAttempts{lastFailure: now}
+		loginThrottle.byKey[key] = attempts
+		pruneLoginThrottleLocked(now)
+	}
+
+	if now.Before(attempts.blockedUntil) {
+		return false
+	}
+	if attempts.failures >= loginFreeFailures {
+		// The cooldown has expired: let one attempt through at a
+		// time until it succeeds or fails and re-arms the cooldown.
+		if attempts.inFlight > 0 {
+			return false
+		}
+	} else if attempts.failures+attempts.inFlight >= loginFreeFailures {
+		return false
+	}
+
+	attempts.inFlight++
+	return true
+}
+
+func releaseLoginAttempt(key string) {
+	loginThrottle.Lock()
+	defer loginThrottle.Unlock()
+
+	if attempts, ok := loginThrottle.byKey[key]; ok && attempts.inFlight > 0 {
+		attempts.inFlight--
+	}
 }
 
 func recordLoginFailure(key string, now time.Time) {
 	loginThrottle.Lock()
 	defer loginThrottle.Unlock()
 
-	if len(loginThrottle.byKey) > loginMaxTracked {
-		for trackedKey, attempts := range loginThrottle.byKey {
-			if now.Sub(attempts.lastFailure) > loginFailureWindow {
-				delete(loginThrottle.byKey, trackedKey)
-			}
-		}
-	}
-
 	attempts, ok := loginThrottle.byKey[key]
-	if !ok || now.Sub(attempts.lastFailure) > loginFailureWindow {
+	if !ok || (attempts.inFlight == 0 && now.Sub(attempts.lastFailure) > loginFailureWindow) {
 		attempts = &loginAttempts{}
 		loginThrottle.byKey[key] = attempts
+		pruneLoginThrottleLocked(now)
+	}
+	if attempts.inFlight > 0 {
+		attempts.inFlight--
 	}
 
 	attempts.failures++
@@ -127,5 +177,44 @@ func recordLoginFailure(key string, now time.Time) {
 			cooldown = loginMaxCooldown
 		}
 		attempts.blockedUntil = now.Add(cooldown)
+	}
+}
+
+// pruneLoginThrottleLocked enforces the cap on tracked pairs. Expired
+// records go first; if that is not enough, the oldest records are
+// dropped in a batch so this does not run on every new pair.
+// Callers must hold the lock.
+func pruneLoginThrottleLocked(now time.Time) {
+	if len(loginThrottle.byKey) <= loginMaxTracked {
+		return
+	}
+	for trackedKey, attempts := range loginThrottle.byKey {
+		if attempts.inFlight == 0 && now.Sub(attempts.lastFailure) > loginFailureWindow {
+			delete(loginThrottle.byKey, trackedKey)
+		}
+	}
+	if len(loginThrottle.byKey) <= loginMaxTracked {
+		return
+	}
+
+	type entry struct {
+		key         string
+		lastFailure time.Time
+	}
+	entries := make([]entry, 0, len(loginThrottle.byKey))
+	for trackedKey, attempts := range loginThrottle.byKey {
+		if attempts.inFlight == 0 {
+			entries = append(entries, entry{trackedKey, attempts.lastFailure})
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].lastFailure.Before(entries[j].lastFailure)
+	})
+	target := loginMaxTracked - loginMaxTracked/10
+	for _, e := range entries {
+		if len(loginThrottle.byKey) <= target {
+			break
+		}
+		delete(loginThrottle.byKey, e.key)
 	}
 }
