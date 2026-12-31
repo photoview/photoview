@@ -22,14 +22,26 @@ import (
 
 // AuthorizeUser is the resolver for the authorizeUser field.
 func (r *mutationResolver) AuthorizeUser(ctx context.Context, username string, password string) (*models.AuthorizeResult, error) {
+	if !auth.LoginAttemptAllowed(ctx, username) {
+		return &models.AuthorizeResult{
+			Success: false,
+			Status:  "too many failed sign-in attempts, please try again later",
+		}, nil
+	}
+
 	db := r.DB(ctx)
 	user, err := models.AuthorizeUser(db, username, password)
 	if err != nil {
+		if errors.Is(err, models.ErrorInvalidUserCredentials) {
+			auth.RecordLoginFailure(ctx, username)
+		}
 		return &models.AuthorizeResult{
 			Success: false,
 			Status:  err.Error(),
 		}, nil
 	}
+
+	auth.RecordLoginSuccess(ctx, username)
 
 	var token *models.AccessToken
 
