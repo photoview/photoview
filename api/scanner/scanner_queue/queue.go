@@ -202,6 +202,8 @@ func (queue *ScannerQueue) notify() bool {
 	}
 }
 
+// AddAllToQueue adds the albums of every user to the scanner queue.
+// Users whose albums could not be found are skipped and reported in the returned error.
 func AddAllToQueue() error {
 
 	var users []*models.User
@@ -210,13 +212,15 @@ func AddAllToQueue() error {
 		return errors.Wrap(result.Error, "get all users from database")
 	}
 
+	// One user with a missing folder must not keep the remaining users from being scanned.
+	var userErrors []error
 	for _, user := range users {
 		if err := AddUserToQueue(user); err != nil {
-			return errors.Wrapf(err, "failed to add user for scanning (%d)", user.ID)
+			userErrors = append(userErrors, errors.Wrapf(err, "failed to add user for scanning (%d)", user.ID))
 		}
 	}
 
-	return nil
+	return stderrors.Join(userErrors...)
 }
 
 // AddUserToQueue finds all root albums owned by the given user and adds them to the scanner queue.
