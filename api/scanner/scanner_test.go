@@ -310,6 +310,61 @@ func TestScanQueuesValidAlbumsWhenDiscoveryFails(t *testing.T) {
 	}
 }
 
+func TestScanAllContinuesAfterUserWithMissingRoot(t *testing.T) {
+	test_utils.FilesystemTest(t)
+	db := test_utils.DatabaseTest(t)
+
+	mediaContents, err := os.ReadFile("test_media/real_media/jpeg.jpg")
+	if err != nil {
+		t.Fatal("read test media error:", err)
+	}
+
+	// The user without a folder is in the middle, so there are users to scan on both sides.
+	missingRoot := filepath.Join(t.TempDir(), "missing")
+	roots := []string{t.TempDir(), missingRoot, t.TempDir()}
+	pass := "1234"
+	for i, root := range roots {
+		user, err := models.RegisterUser(db, fmt.Sprintf("scan_all_user_%d", i), &pass, false)
+		if err != nil {
+			t.Fatal("register user error:", err)
+		}
+		rootAlbum := models.Album{Title: "root album", Path: root}
+		if err := db.Create(&rootAlbum).Error; err != nil {
+			t.Fatal("create root album error:", err)
+		}
+		if err := db.Model(user).Association("Albums").Append(&rootAlbum); err != nil {
+			t.Fatal("bind root album error:", err)
+		}
+		if root == missingRoot {
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(root, "jpeg.jpg"), mediaContents, 0o600); err != nil {
+			t.Fatal("write test media error:", err)
+		}
+	}
+
+	if err := scanner_queue.InitializeScannerQueue(db); err != nil {
+		t.Fatal("initialize scanner queue error:", err)
+	}
+	scanErr := scanner_queue.AddAllToQueue()
+	scanner_queue.CloseScannerQueue()
+
+	if scanErr == nil {
+		t.Fatal("expected album discovery error")
+	}
+	if !strings.Contains(scanErr.Error(), missingRoot) {
+		t.Errorf("scan error %q does not contain missing root %q", scanErr, missingRoot)
+	}
+
+	var media []models.Media
+	if err := db.Find(&media).Error; err != nil {
+		t.Fatal("get scanned media error:", err)
+	}
+	if got, want := len(media), 2; got != want {
+		t.Errorf("scanned media count = %d, want %d", got, want)
+	}
+}
+
 func TestScanWithOnlyDiscoveryErrorsQueuesNoAlbums(t *testing.T) {
 	db := test_utils.DatabaseTest(t)
 
