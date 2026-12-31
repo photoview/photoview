@@ -3,7 +3,11 @@ import React from 'react'
 import { ApolloProvider } from '@apollo/client'
 
 import client from '../../apolloClient'
-import { authToken, saveTokenCookie } from '../../helpers/authentication'
+import {
+  authToken,
+  clearTokenCookie,
+  saveTokenCookie,
+} from '../../helpers/authentication'
 import Routes, { LogoutPage } from './Routes'
 import {
   act,
@@ -55,6 +59,7 @@ describe('logout page', () => {
   afterEach(() => {
     globalThis.fetch = originalFetch
     vi.useRealTimers()
+    clearTokenCookie()
   })
 
   const renderLogout = () =>
@@ -104,6 +109,23 @@ describe('logout page', () => {
 
     expect(screen.getByText('front page')).toBeInTheDocument()
     expect(authToken()).toBeUndefined()
+  })
+
+  test('keeps the token cookie of a newer session', async () => {
+    vi.useFakeTimers()
+    globalThis.fetch = vi.fn(() => new Promise<Response>(() => undefined))
+    saveTokenCookie('MOCK_TOKEN')
+
+    renderLogout()
+    saveTokenCookie('NEW_TOKEN')
+
+    await act(async () => {
+      vi.advanceTimersByTime(5000)
+      await Promise.resolve()
+    })
+
+    expect(screen.getByText('front page')).toBeInTheDocument()
+    expect(authToken()).toBe('NEW_TOKEN')
   })
 
   test('sends no request without a token', async () => {

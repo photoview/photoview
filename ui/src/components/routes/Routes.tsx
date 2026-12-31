@@ -161,12 +161,17 @@ export const LogoutPage = () => {
   const [logout] = useMutation<logout>(LOGOUT_MUTATION)
 
   useEffect(() => {
+    const token = authToken()
+
     const finish = () => {
-      clearTokenCookie()
+      // Another tab may have logged in again while waiting for the server
+      if (authToken() === token) {
+        clearTokenCookie()
+      }
       navigate('/')
     }
 
-    if (!authToken()) {
+    if (!token) {
       finish()
       return
     }
