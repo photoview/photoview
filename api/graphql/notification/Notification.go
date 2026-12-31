@@ -8,7 +8,10 @@ import (
 	"github.com/photoview/photoview/api/graphql/models"
 )
 
-type NotificationChannel = chan<- *models.Notification
+// NotificationChannel carries notifications to one listener. It is not
+// send-only: when a listener's buffer is full, the broadcaster reads the
+// message waiting there to make room for a terminal update.
+type NotificationChannel = chan *models.Notification
 
 type NotificationListener struct {
 	listenerID int
@@ -67,17 +70,51 @@ func DeregisterListener(listenerID int) error {
 	return errors.New("ListenerID not found, while trying to deregister it")
 }
 
+// offer hands the notification to one listener without waiting. When the
+// listener's buffer is full, a notification that carries a timeout is the end
+// of the progress update it replaces (album processing done) and clears itself
+// on the client, so the buffered message makes way for it instead of the
+// terminal update being lost; any other notification is dropped, so a slow
+// connection cannot hold up the scan.
+func offer(listener *NotificationListener, notification *models.Notification) {
+	select {
+	case listener.channel <- notification:
+		return
+	default:
+	}
+
+	if notification.Timeout == nil {
+		return
+	}
+
+	select {
+	case <-listener.channel:
+	default:
+	}
+
+	select {
+	case listener.channel <- notification:
+	default:
+	}
+}
+
 func BroadcastNotification(notification *models.Notification) {
 
 	if notification == nil {
 		return
 	}
 
+	// The listeners are copied and the lock released before anything is sent.
+	// A listener whose client stopped reading leaves its one-message channel
+	// full, and waiting on it with the lock held kept DeregisterListener from
+	// removing it, which stopped every scan that broadcast afterwards (#1563).
 	notificationLock.Lock()
-	defer notificationLock.Unlock()
+	listeners := make([]*NotificationListener, len(notificationListeners))
+	copy(listeners, notificationListeners)
+	notificationLock.Unlock()
 
-	for _, listener := range notificationListeners {
-		listener.channel <- notification
+	for _, listener := range listeners {
+		offer(listener, notification)
 	}
 
 }
