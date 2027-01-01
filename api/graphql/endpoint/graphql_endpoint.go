@@ -22,14 +22,14 @@ const (
 	// password operation costs are added.
 	queryComplexityLimit = 200
 
-	// A share password check performs a bcrypt comparison, so it costs much
-	// more than an ordinary field.
-	bcryptComparisonComplexity = 50
+	// Password operations hash or compare passwords with bcrypt, so they cost
+	// much more than ordinary fields.
+	passwordOperationCost = 50
 )
 
 func passwordOperationComplexity(childComplexity int, hasPassword bool) int {
 	if hasPassword {
-		return childComplexity + bcryptComparisonComplexity
+		return childComplexity + passwordOperationCost
 	}
 
 	return childComplexity + 1
@@ -64,6 +64,24 @@ func GraphqlEndpoint(db *gorm.DB) *graphql_handler.Server {
 	}
 	complexity.Mutation.AuthorizeUser = func(childComplexity int, _ string, _ string) int {
 		return passwordOperationComplexity(childComplexity, true)
+	}
+	complexity.Mutation.CreateUser = func(childComplexity int, _ string, password *string, _ bool, _ *string) int {
+		return passwordOperationComplexity(childComplexity, password != nil)
+	}
+	complexity.Mutation.InitialSetupWizard = func(childComplexity int, _ string, _ string, _ string) int {
+		return passwordOperationComplexity(childComplexity, true)
+	}
+	complexity.Mutation.ProtectShareToken = func(childComplexity int, _ string, password *string) int {
+		return passwordOperationComplexity(childComplexity, password != nil)
+	}
+	complexity.Mutation.ShareAlbum = func(childComplexity int, _ int, _ *time.Time, password *string, _ *string) int {
+		return passwordOperationComplexity(childComplexity, password != nil)
+	}
+	complexity.Mutation.ShareMedia = func(childComplexity int, _ int, _ *time.Time, password *string, _ *string) int {
+		return passwordOperationComplexity(childComplexity, password != nil)
+	}
+	complexity.Mutation.UpdateUser = func(childComplexity int, _ int, _ *string, password *string, _ *bool) int {
+		return passwordOperationComplexity(childComplexity, password != nil)
 	}
 
 	graphqlConfig := photoview_graphql.Config{
