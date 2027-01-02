@@ -5,11 +5,14 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"time"
 
+	"github.com/99designs/gqlgen/graphql"
 	"github.com/99designs/gqlgen/graphql/handler/transport"
 	"github.com/photoview/photoview/api/dataloader"
 	"github.com/photoview/photoview/api/graphql/models"
 	"github.com/photoview/photoview/api/log"
+	"github.com/vektah/gqlparser/v2/ast"
 	"gorm.io/gorm"
 )
 
@@ -22,6 +25,8 @@ const INTERNAL_SERVER_ERROR = "internal server error"
 // A private key for context that only this package can access. This is important
 // to prevent collisions between different context uses
 var userCtxKey = &contextKey{"user"}
+var accessTokenCtxKey = &contextKey{"accessToken"}
+var websocketCtxKey = &contextKey{"websocket"}
 
 type contextKey struct {
 	name string
@@ -57,6 +62,7 @@ func Middleware(db *gorm.DB) func(http.Handler) http.Handler {
 
 				// put it in context
 				ctx := AddUserToContext(r.Context(), user)
+				ctx = AddAccessTokenToContext(ctx, tokenCookie.Value)
 
 				// and call the next with our new context
 				r = r.WithContext(ctx)
@@ -71,6 +77,17 @@ func Middleware(db *gorm.DB) func(http.Handler) http.Handler {
 
 func AddUserToContext(ctx context.Context, user *models.User) context.Context {
 	return context.WithValue(ctx, userCtxKey, user)
+}
+
+// AddAccessTokenToContext stores the token that authenticated the request.
+func AddAccessTokenToContext(ctx context.Context, token string) context.Context {
+	return context.WithValue(ctx, accessTokenCtxKey, token)
+}
+
+// AccessTokenFromContext returns the token that authenticated the request, if any.
+func AccessTokenFromContext(ctx context.Context) (string, bool) {
+	token, ok := ctx.Value(accessTokenCtxKey).(string)
+	return token, ok
 }
 
 func TokenFromBearer(bearer *string) (*string, error) {
@@ -91,6 +108,7 @@ func UserFromContext(ctx context.Context) *models.User {
 
 func AuthWebsocketInit() func(context.Context, transport.InitPayload) (context.Context, *transport.InitPayload, error) {
 	return func(ctx context.Context, initPayload transport.InitPayload) (context.Context, *transport.InitPayload, error) {
+		ctx = context.WithValue(ctx, websocketCtxKey, true)
 
 		bearer, exists := initPayload["Authorization"].(string)
 		if !exists {
@@ -122,10 +140,71 @@ func AuthWebsocketInit() func(context.Context, transport.InitPayload) (context.C
 		}
 
 		// put it in context
-		userCtx := context.WithValue(ctx, userCtxKey, user)
+		userCtx := AddUserToContext(ctx, user)
+		userCtx = AddAccessTokenToContext(userCtx, *token)
 
 		// and return it so the resolvers can see it
 		// Return nil for the InitPayload acknowledgment (no custom ack payload needed)
 		return userCtx, nil, nil
 	}
+}
+
+// WebsocketTokenMiddleware rejects operations on an open websocket once the token
+// that authenticated it is gone. HTTP requests are checked by Middleware, but a
+// websocket is only authenticated when it connects.
+func WebsocketTokenMiddleware(db *gorm.DB) graphql.OperationMiddleware {
+	return func(ctx context.Context, next graphql.OperationHandler) graphql.ResponseHandler {
+		token, hasToken := AccessTokenFromContext(ctx)
+		if isWebsocket, _ := ctx.Value(websocketCtxKey).(bool); !isWebsocket || !hasToken {
+			return next(ctx)
+		}
+
+		if err := checkAccessToken(ctx, db, token); err != nil {
+			return graphql.OneShot(graphql.ErrorResponse(ctx, "%s", err.Error()))
+		}
+
+		responses := next(ctx)
+		if graphql.GetOperationContext(ctx).Operation.Operation != ast.Subscription {
+			return responses
+		}
+
+		// A subscription outlives the check above, so check again for each event
+		ended := false
+		return func(ctx context.Context) *graphql.Response {
+			if ended {
+				return nil
+			}
+
+			response := responses(ctx)
+			if response == nil {
+				return nil
+			}
+
+			if err := checkAccessToken(ctx, db, token); err != nil {
+				ended = true
+				return graphql.ErrorResponse(ctx, "%s", err.Error())
+			}
+
+			return response
+		}
+	}
+}
+
+// checkAccessToken reads the database directly, since the dataloader caches users
+// for as long as the websocket is open.
+func checkAccessToken(ctx context.Context, db *gorm.DB, token string) error {
+	var count int64
+	err := db.WithContext(ctx).Model(&models.AccessToken{}).
+		Where("value = ? AND expire > ?", token, time.Now()).
+		Count(&count).Error
+	if err != nil {
+		log.Error(ctx, "Error checking token (websocket)", "error", err)
+		return errors.New(INTERNAL_SERVER_ERROR)
+	}
+
+	if count == 0 {
+		return errors.New(INVALID_AUTH_TOKEN)
+	}
+
+	return nil
 }

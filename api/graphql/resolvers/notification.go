@@ -23,7 +23,7 @@ func (r *subscriptionResolver) Notification(ctx context.Context) (<-chan *models
 
 	notificationChannel := make(chan *models.Notification, 1)
 
-	listenerID := notification.RegisterListener(user, notificationChannel)
+	listenerID := notification.RegisterListener(ctx, user, notificationChannel)
 
 	go func() {
 		<-ctx.Done()

@@ -331,7 +331,7 @@ func TestScanWithOnlyDiscoveryErrorsQueuesNoAlbums(t *testing.T) {
 	}
 
 	notifications := make(chan *models.Notification, 1)
-	listenerID := notification.RegisterListener(user, notifications)
+	listenerID := notification.RegisterListener(t.Context(), user, notifications)
 	listenerRegistered := true
 	defer func() {
 		if listenerRegistered {

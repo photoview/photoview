@@ -38,6 +38,8 @@ func GraphqlEndpoint(db *gorm.DB) *graphql_handler.Server {
 	graphqlServer.AddTransport(transport.POST{})
 	graphqlServer.AddTransport(transport.MultipartForm{})
 
+	graphqlServer.AroundOperations(auth.WebsocketTokenMiddleware(db))
+
 	graphqlServer.SetQueryCache(lru.New[*ast.QueryDocument](1000))
 
 	graphqlServer.Use(extension.AutomaticPersistedQuery{
