@@ -28,6 +28,7 @@ func GraphqlEndpoint(db *gorm.DB) *graphql_handler.Server {
 	}
 
 	graphqlServer := graphql_handler.New(photoview_graphql.NewExecutableSchema(graphqlConfig))
+	graphqlServer.AroundOperations(auth.WebsocketOperationReauth())
 	graphqlServer.AddTransport(transport.Websocket{
 		KeepAlivePingInterval: 10 * time.Second,
 		Implementation:        server.WebsocketImplementation(utils.DevelopmentMode()),

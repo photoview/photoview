@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"regexp"
 
+	"github.com/99designs/gqlgen/graphql"
 	"github.com/99designs/gqlgen/graphql/handler/transport"
 	"github.com/photoview/photoview/api/dataloader"
 	"github.com/photoview/photoview/api/graphql/models"
@@ -22,6 +23,7 @@ const INTERNAL_SERVER_ERROR = "internal server error"
 // A private key for context that only this package can access. This is important
 // to prevent collisions between different context uses
 var userCtxKey = &contextKey{"user"}
+var tokenCtxKey = &contextKey{"access-token"}
 
 type contextKey struct {
 	name string
@@ -73,6 +75,15 @@ func AddUserToContext(ctx context.Context, user *models.User) context.Context {
 	return context.WithValue(ctx, userCtxKey, user)
 }
 
+func addTokenToContext(ctx context.Context, token string) context.Context {
+	return context.WithValue(ctx, tokenCtxKey, token)
+}
+
+func tokenFromContext(ctx context.Context) (string, bool) {
+	token, ok := ctx.Value(tokenCtxKey).(string)
+	return token, ok && token != ""
+}
+
 func TokenFromBearer(bearer *string) (*string, error) {
 	matches := bearerRegex.FindStringSubmatch(*bearer)
 	if len(matches) != 2 {
@@ -87,6 +98,38 @@ func TokenFromBearer(bearer *string) (*string, error) {
 func UserFromContext(ctx context.Context) *models.User {
 	raw, _ := ctx.Value(userCtxKey).(*models.User)
 	return raw
+}
+
+// WebsocketOperationReauth revalidates the authenticated websocket user for every operation.
+// This prevents a deleted or deactivated account from continuing to use an already-open websocket.
+func WebsocketOperationReauth() graphql.OperationMiddleware {
+	return func(ctx context.Context, next graphql.OperationHandler) graphql.ResponseHandler {
+		token, ok := tokenFromContext(ctx)
+		if !ok {
+			return next(ctx)
+		}
+
+		loaders := dataloader.For(ctx)
+		if loaders == nil {
+			log.Error(ctx, "Dataloader not available in websocket operation context")
+			return graphql.OneShot(graphql.ErrorResponse(ctx, "%s", INTERNAL_SERVER_ERROR))
+		}
+
+		// The dataloader is long-lived for the websocket connection, so clear the
+		// cached entry to force a fresh DB lookup on every operation.
+		loaders.UserFromAccessToken.Clear(token)
+		user, err := loaders.UserFromAccessToken.Load(token)
+		if err != nil {
+			log.Error(ctx, "Error loading user from token (websocket operation)", "error", err)
+			return graphql.OneShot(graphql.ErrorResponse(ctx, "%s", INVALID_AUTH_TOKEN))
+		}
+		if user == nil {
+			log.Error(ctx, "Token not found in database (websocket operation)")
+			return graphql.OneShot(graphql.ErrorResponse(ctx, "%s", INVALID_AUTH_TOKEN))
+		}
+
+		return next(AddUserToContext(ctx, user))
+	}
 }
 
 func AuthWebsocketInit() func(context.Context, transport.InitPayload) (context.Context, *transport.InitPayload, error) {
@@ -122,7 +165,8 @@ func AuthWebsocketInit() func(context.Context, transport.InitPayload) (context.C
 		}
 
 		// put it in context
-		userCtx := context.WithValue(ctx, userCtxKey, user)
+		userCtx := AddUserToContext(ctx, user)
+		userCtx = addTokenToContext(userCtx, *token)
 
 		// and return it so the resolvers can see it
 		// Return nil for the InitPayload acknowledgment (no custom ack payload needed)
