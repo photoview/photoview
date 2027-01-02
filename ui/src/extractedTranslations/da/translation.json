@@ -186,7 +186,7 @@
         "submit": "Tilføj bruger"
       },
       "confirm_delete_user": {
-        "action": "Slet {user}",
+        "action": "Slet {{user}}",
         "description": "<0>Er du sikker på at du vil slette <1></1>?</0><p>Denne handling kan ikke fortrydes</p>",
         "title": "Slet bruger"
       },
