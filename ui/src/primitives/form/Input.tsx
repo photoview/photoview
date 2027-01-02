@@ -182,6 +182,9 @@ export const TextField = forwardRef(
                   disabled={disabled}
                   aria-label="Submit"
                   className="p-2 text-gray-600 disabled:text-gray-400 disabled:cursor-default"
+                  // Keep focus in the field, so a caller's onBlur (which may
+                  // close the field) cannot run before the click lands.
+                  onMouseDown={e => e.preventDefault()}
                   onClick={e => {
                     e.preventDefault()
                     e.stopPropagation()
