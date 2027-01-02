@@ -31,6 +31,7 @@ type contextKey struct {
 func Middleware(db *gorm.DB) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r = r.WithContext(AddClientIPToContext(r.Context(), r.RemoteAddr))
 
 			if tokenCookie, err := r.Cookie("auth-token"); err == nil {
 				loaders := dataloader.For(r.Context())
